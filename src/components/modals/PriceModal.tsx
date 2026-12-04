@@ -5,6 +5,7 @@ import {
   useClearSalePrice,
   useUpdateVariantCost,
 } from "@/hooks/use-products";
+import { FEE_RATES } from "@/hooks/use-sales";
 
 export interface PriceTarget {
   variantId: string;
@@ -80,6 +81,25 @@ export default function PriceModal({
     }
   };
 
+  // Live profit per channel from what's typed in the boxes, after that channel's fees.
+  const costNum = num(cost);
+  const profitRow = (label: string, price: number | null, ch: "ebay" | "squarespace") => {
+    if (price == null || !(price > 0)) return null;
+    const r = FEE_RATES[ch];
+    const fees = price * r.pct + r.fixed;
+    const profit = costNum != null ? price - fees - costNum : null;
+    const margin = profit != null ? (profit / price) * 100 : null;
+    const colour = profit == null ? "var(--muted)" : profit < 0 ? "#c0392b" : margin! < 20 ? "#b9770e" : "#067a57";
+    return (
+      <div style={{ display: "grid", gridTemplateColumns: "1fr auto auto", gap: 12, alignItems: "baseline", padding: "6px 0", borderTop: "1px solid var(--line, #eee)", fontSize: 13 }}>
+        <span>{label} <span style={{ color: "var(--muted)", fontSize: 11 }}>£{price.toFixed(2)} less £{fees.toFixed(2)} fees</span></span>
+        <b style={{ color: colour }}>{profit == null ? "Add a cost" : `${profit < 0 ? "-" : ""}£${Math.abs(profit).toFixed(2)}`}</b>
+        <span style={{ color: colour, minWidth: 48, textAlign: "right" }}>{margin == null ? "" : `${margin.toFixed(0)}%`}</span>
+      </div>
+    );
+  };
+  const sqLive = onSale && num(sqSale) != null ? num(sqSale) : num(sqBase);
+
   const fieldRow = (label: string, input: React.ReactNode, note?: string) => (
     <div className="fld">
       <label>{label}</label>
@@ -117,6 +137,14 @@ export default function PriceModal({
             </label>
           )}
           {fieldRow("Cost price (what you pay)", priceInput(cost, setCost), "Used for profit and margin figures. Not shown to buyers.")}
+          {(target.ebay || target.sq) && (
+            <div style={{ marginTop: 4, marginBottom: 6 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".06em", textTransform: "uppercase", color: "var(--muted)", marginBottom: 2 }}>Profit per sale</div>
+              {target.ebay && profitRow("eBay", num(ebay), "ebay")}
+              {target.sq && profitRow(onSale && num(sqSale) != null ? "Website (sale price)" : "Website", sqLive, "squarespace")}
+              <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 4 }}>After selling fees, before postage. Updates as you type.</div>
+            </div>
+          )}
           {!target.ebay && !target.sq && (
             <div style={{ fontSize: 13, color: "var(--muted)" }}>This item has no live listing to price — you can still set a cost.</div>
           )}
