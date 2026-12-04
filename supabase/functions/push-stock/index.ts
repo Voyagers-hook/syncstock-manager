@@ -254,11 +254,18 @@ async function pushEbayUpdate(
       return await reviseInventoryStatus(itemId, sku, stock, price, token);
     } catch (err: any) {
       // eBay item has no custom labels — fall back to VariationSpecifics via GetItem
+      // Also covers listings whose eBay variations have no SKU at all
+      // ("Variation level SKU ... should be supplied to revise a Multi-SKU item").
       if (
         err.message?.includes("SKU does not exist") ||
-        err.message?.includes("Non-ManageBySKU")
+        err.message?.includes("Non-ManageBySKU") ||
+        err.message?.includes("Variation level SKU") ||
+        err.message?.includes("Multi-SKU")
       ) {
-        const specifics = await getVariationSpecificsFromEbay(itemId, sku, token);
+        // Find the option on eBay by its value (e.g. "Garlic"), then by the stored SKU.
+        const specifics =
+          (cvid ? await getVariationSpecificsFromEbay(itemId, cvid, token) : null) ??
+          await getVariationSpecificsFromEbay(itemId, sku, token);
         if (specifics && specifics.length > 0) {
           return await reviseItemVariation(itemId, specifics, stock, price, token);
         }

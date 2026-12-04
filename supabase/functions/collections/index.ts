@@ -56,19 +56,32 @@ async function sqProducts(key: string, ids: string[]) {
 
 function toCard(p: any) {
   const vars: any[] = p.variants ?? [];
-  let stock = 0, unlimited = false, price: number | null = null, sale: number | null = null, saleBase: number | null = null;
+  let stock = 0, unlimited = false;
+  // Cheapest option the customer can actually buy: compare what each variant really costs
+  // (sale price if on sale, otherwise base), preferring variants that are in stock.
+  type Opt = { pay: number; base: number; sale: boolean; inStock: boolean };
+  const opts: Opt[] = [];
   for (const v of vars) {
-    if (v.stock?.unlimited) unlimited = true; else stock += Number(v.stock?.quantity ?? 0);
+    const unl = !!v.stock?.unlimited; const q = Number(v.stock?.quantity ?? 0);
+    if (unl) unlimited = true; else stock += q;
     const base = num(v.pricing?.basePrice);
-    if (base != null && (price == null || base < price)) price = base;
-    if (v.pricing?.onSale) { const s = num(v.pricing?.salePrice); if (s != null && s > 0 && (sale == null || s < sale)) { sale = s; saleBase = base; } }
+    if (base == null || base <= 0) continue;
+    const s = v.pricing?.onSale ? num(v.pricing?.salePrice) : null;
+    const isSale = s != null && s > 0 && s < base;
+    opts.push({ pay: isSale ? s! : base, base, sale: isSale, inStock: unl || q > 0 });
   }
-  const onSale = sale != null;
+  const pool = opts.some((o) => o.inStock) ? opts.filter((o) => o.inStock) : opts;
+  pool.sort((a, b) => a.pay - b.pay);
+  const best = pool[0];
+  const varies = pool.length > 1 && pool[pool.length - 1].pay > best.pay;
+  const onSale = !!best?.sale;
+  const price: number | null = best ? best.base : null;
+  const sale: number | null = onSale ? best.pay : null;
   const img = (p.images ?? []).slice().sort((a: any, b: any) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0))[0]?.url ?? "";
   return {
     id: p.id,
     name: p.name ?? "",
-    price: onSale && saleBase != null ? saleBase : price,
+    price,
     sale_price: onSale ? sale : null,
     on_sale: onSale,
     image_url: img,
@@ -76,11 +89,54 @@ function toCard(p: any) {
     stock: unlimited ? null : stock,
     visible: p.isVisible !== false,
     multi: vars.length > 1,
+    from: varies,
   };
 }
 
+
+// Works out what kind of item it is from the name, so like items sit together on the page
+// (all the reels side by side, then the gloves, and so on). Falls back to the website category.
+const TYPES: [string, RegExp][] = [
+  ["Rod and reel combos", /\brod\b.*\breel|\b(rod|reel)\b.*\b(combo|kit|bundle)\b/i],
+  ["Bags and luggage", /\bholdall\b|\bsleeve\b|\bluggage\b|\brucksack\b|\bbackpack\b|\bcarryall\b|\bbelt bag\b|\bshoulder bag\b/i],
+  ["Shelters", /\bbrolly\b|\bbivvy\b(?! light)|\bshelter\b|\btent\b/i],
+  ["Chairs and seating", /\bchair\b|\bseat ?box\b/i],
+  ["Rod rests and alarms", /\brod rest\b|\brod pod\b|\brod holder\b|\bbite alarms?\b/i],
+  ["Stoves and cooking", /\bstoves?\b|\bburner\b|\bcooking\b|\bcook pots?\b|\bkettle\b|\bdinner set\b|\blunch\b|\bspork\b|\bmug\b|\blighter\b/i],
+  ["Reels", /\breels?\b/i],
+  ["Rods and poles", /\brods?\b|\bpoles?\b|\bwhip\b/i],
+  ["Gloves", /\bgloves?\b|\bmittens?\b/i],
+  ["Clothing", /\bjacket\b|\btrousers\b|\bhoodies?\b|\bt-?shirt\b|\bhat\b|\bbeanie\b|\bsocks?\b|\bgilet\b|\bfleece\b|\bsunglasses\b/i],
+  ["Nets", /\bnets?\b/i],
+  ["Lights", /\blantern\b|\btorch\b|\bhead ?lamp\b|\bbivvy light\b/i],
+  ["Tools and accessories", /\bknife\b|\bscissors\b|\bpliers?\b|\bmulti[- ]?tool\b|\btool\b|\bdisgorger\b|\bunhooking\b|\bmat\b|\bholder\b|\bbander\b|\bpunch\b|\bscales?\b/i],
+  ["Gift boxes", /\bgift box\b|\bgift set\b/i],
+  ["Boxes and storage", /\btackle box\b|\bboxes\b|\bbox\b|\bcase\b|\bwallet\b/i],
+  ["Line and traces", /\bbraid\b|\bline\b|\bmono\b|\bmonofilament\b|\bfluorocarbon\b|\bleader\b|\btrace\b/i],
+  ["Floats, swivels and clips", /\bfloat\b|\bwaggler\b|\bswivels?\b|\bsnaps?\b|\bclips?\b/i],
+  ["Weights", /\bweights?\b|\bleads?\b|\bsinkers?\b|\bcheb|\bsplit ?shot\b|\bshot dispenser\b/i],
+  ["Bait", /\bpellets\b|\bground ?bait\b|\bboilies?\b|\bmaggots\b|\bworms\b|\bmaize\b|\bseed\b|\bwafters?\b|\bpop[- ]?ups?\b|\bdip\b|\bliquids?\b|\bbooster\b|\battractant\b|\baccelerant\b|\bdye\b|\bsyrup\b|\bsalt\b|\bparticles?\b|\bhook ?bait\b|\benhancer\b|\bhookable\b|\bexpanders?\b|\bbait (bundle|game changer)\b/i],
+  ["Hooks", /\bhooks?\b(?! ready)/i],
+  ["Lures", /\blures?\b|\bshad\b|\bspinners?\b|\bspoons?\b|\bcrank|\bwobbler\b|\bjig\b|\bjerkbait\b|\bswim ?bait\b/i],
+  ["Feeders and rigs", /\bfeeders?\b|\brigs?\b|\bpva\b|\bband\b|\bmould\b/i],
+  ["Bags and luggage", /\bbag\b/i],
+];
+function itemType(name: string, url: string): string {
+  const n = name.replace(/voyagers hook/gi, "");
+  for (const [label, re] of TYPES) if (re.test(n)) return label;
+  const seg = (url.match(/voyagershook\.com\/([^/]+)\/p\//) || [])[1];
+  return seg ? seg.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "Other";
+}
+
+// Within a band: groups appear in the order their first item was added, and items keep your order inside each group.
+function groupTogether(list: any[]): any[] {
+  const order: string[] = []; const groups = new Map<string, any[]>();
+  for (const c of list) { if (!groups.has(c.type)) { groups.set(c.type, []); order.push(c.type); } groups.get(c.type)!.push(c); }
+  return order.flatMap((t) => groups.get(t)!);
+}
+
 async function publicCollection(supabase: any, slug: string) {
-  const cacheKey = `collection_${slug}`;
+  const cacheKey = `collection2_${slug}`;
   const { data: cached } = await supabase.from("web_cache").select("body, updated_at").eq("key", cacheKey).maybeSingle();
   if (cached && Date.now() - Date.parse(cached.updated_at) < CACHE_SECONDS * 1000) return cached.body as string;
   try {
@@ -92,12 +148,13 @@ async function publicCollection(supabase: any, slug: string) {
       const ids = (rows ?? []).map((r: any) => r.sq_product_id);
       if (ids.length) {
         const byId = new Map((await sqProducts(await sqKey(supabase), ids)).map((p: any) => [p.id, toCard(p)]));
-        items = ids.map((id: string) => byId.get(id)).filter((c: any) => c && c.visible && c.product_url && (c.stock == null || c.stock > 0));
+        items = ids.map((id: string) => byId.get(id)).filter((c: any) => c && c.visible && c.product_url && (c.stock == null || c.stock > 0))
+          .map((c: any) => ({ ...c, type: itemType(c.name, c.product_url) }));
       }
     }
     const bands = BANDS.map((b, i) => ({
       key: b.key, label: b.label,
-      items: items.filter((c) => { const p = c.sale_price ?? c.price ?? 0; const lo = i ? BANDS[i - 1].max : -1; return p >= lo && p < b.max; })
+      items: groupTogether(items.filter((c) => { const p = c.sale_price ?? c.price ?? 0; const lo = i ? BANDS[i - 1].max : -1; return p >= lo && p < b.max; }))
         .map(({ visible, ...rest }) => rest),
     }));
     const body = JSON.stringify({ slug, title: col.title, active: col.active, count: items.length, bands, updated: new Date().toISOString() });
@@ -109,7 +166,7 @@ async function publicCollection(supabase: any, slug: string) {
   }
 }
 
-const clearCache = (supabase: any, slug: string) => supabase.from("web_cache").delete().eq("key", `collection_${slug}`);
+const clearCache = (supabase: any, slug: string) => supabase.from("web_cache").delete().eq("key", `collection2_${slug}`);
 
 // Website products from SyncStock: one row per Squarespace product, with price and total stock.
 async function websiteProducts(supabase: any, opts: { q?: string; sqIds?: string[] }) {

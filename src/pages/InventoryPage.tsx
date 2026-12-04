@@ -28,6 +28,8 @@ const InventoryPage = () => {
   const [priceTarget, setPriceTarget] = useState<PriceTarget | null>(null);
 
   // Inventory value: at cost, and net of fees at current eBay / Squarespace prices.
+  // Pre-orders and tickets use 999 as "unlimited" stock, so they are left out of the value.
+  const PLACEHOLDER = 999;
   const value = useMemo(() => {
     let cost = 0, ebay = 0, sq = 0, units = 0;
     for (const p of products) {
@@ -36,7 +38,7 @@ const InventoryPage = () => {
         for (const v of variants) {
           const inv = p.inventory.find((i) => i.variant_id === v.id);
           const stock = inv?.total_stock ?? 0;
-          if (stock <= 0) continue;
+          if (stock <= 0 || stock >= PLACEHOLDER) continue;
           units += stock;
           cost += stock * ((typeof v.cost_price === "number" && v.cost_price) || p.cost_price || 0);
           const listings = p.channel_listings.filter((l) => l.variant_id === v.id);
@@ -46,7 +48,7 @@ const InventoryPage = () => {
           if (eb) ebay += stock * (eb - feeOf(eb, "ebay"));
           if (sp) sq += stock * (sp - feeOf(sp, "squarespace"));
         }
-      } else if (p.total_stock > 0) {
+      } else if (p.total_stock > 0 && p.total_stock < PLACEHOLDER) {
         units += p.total_stock;
         cost += p.total_stock * (p.cost_price || 0);
         if (p.ebay_price) ebay += p.total_stock * (p.ebay_price - feeOf(p.ebay_price, "ebay"));
