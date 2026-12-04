@@ -824,6 +824,13 @@ async function prepareBundle(supabase: any, L: Listing): Promise<string[]> {
   const problems: string[] = [];
   const info = await componentInfo(supabase, sets.flatMap((x) => x.comps.map((c) => c.variantId)));
   for (const set of sets) {
+    // The same item twice (e.g. "Garlic / Garlic" in a pick-two bundle) counts as one line with the quantities added.
+    const merged: BundleComponent[] = [];
+    for (const c of set.comps) {
+      const hit = merged.find((m) => m.variantId === c.variantId);
+      if (hit) hit.qty = (hit.qty || 1) + (c.qty || 1); else merged.push({ ...c });
+    }
+    set.comps.splice(0, set.comps.length, ...merged);
     if (!set.comps.length) { problems.push(`Add the items that go into ${set.label}.`); set.apply(0, null); continue; }
     const seen = new Set<string>();
     let stock = Infinity, cost = 0, costKnown = true;

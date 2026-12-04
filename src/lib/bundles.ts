@@ -157,6 +157,15 @@ export function guessOptionName(values: string[]): string {
 // The bundle options made from the "customer chooses" items: one option for every mix of
 // ticked choices, each with the exact items that go in it.
 export interface GeneratedOption { value: string; specifics: Record<string, string>; components: BundleItem[] }
+function mergeSame<T extends { variantId: string; qty: number }>(list: T[]): T[] {
+  const out: T[] = [];
+  for (const c of list) {
+    const hit = out.find((o) => o.variantId === c.variantId);
+    if (hit) hit.qty = (hit.qty || 1) + (c.qty || 1); else out.push({ ...c });
+  }
+  return out;
+}
+
 export function generateOptions(items: BundleItem[]): { names: string[]; options: GeneratedOption[] } {
   const fixed = items.filter((i) => !isChoose(i) && i.variantId);
   const choose = items.filter(isChoose).map((i) => ({ ...i, choices: (i.choices ?? []).filter((c) => c.on) }));
@@ -176,7 +185,8 @@ export function generateOptions(items: BundleItem[]): { names: string[]; options
     options: combos.map((c) => ({
       value: names.map((n) => c.specifics[n]).join(" / "),
       specifics: c.specifics,
-      components: [...fixed.map((f) => ({ variantId: f.variantId, qty: f.qty, label: f.label, mode: "fixed" as const })), ...c.comps],
+      // The same item picked twice (e.g. Garlic and Garlic) becomes one line with qty 2.
+      components: mergeSame([...fixed.map((f) => ({ variantId: f.variantId, qty: f.qty, label: f.label, mode: "fixed" as const })), ...c.comps]),
     })),
   };
 }
