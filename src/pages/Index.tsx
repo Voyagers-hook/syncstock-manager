@@ -240,6 +240,9 @@ const Index = () => {
       <div className="panel">
         <h3>
           Top sellers <span className="per">{RANGE_LABEL[range]}</span>
+          <span className="link" style={{ marginLeft: "auto" }} onClick={() => nav("/top-sellers")}>
+            See all
+          </span>
         </h3>
         {top.length === 0 ? (
           <div className="empty">No sales in this period.</div>

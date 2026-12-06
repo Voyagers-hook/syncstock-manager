@@ -7,8 +7,19 @@ export interface TopSeller {
   sku: string | null;
   total_quantity: number;
   total_revenue: number;
+  // Profit after selling fees and cost price (before postage). null when the cost price isn't set.
+  total_profit: number | null;
+  fees: number;
   platforms: string[];
 }
+
+export type TopSellerSort = "quantity" | "revenue" | "profit";
+
+// Same fee rates SyncStock uses for its other profit figures.
+const FEES: Record<string, { pct: number; fixed: number }> = {
+  ebay: { pct: 0.1308, fixed: 0.384 },
+  squarespace: { pct: 0.02, fixed: 0.25 },
+};
 
 export interface TopSellersOptions {
   from?: string | null; // ISO date (inclusive)
@@ -30,9 +41,10 @@ async function pageAll<T>(build: (from: number, to: number) => any): Promise<T[]
   return out;
 }
 
+// limit 0 = every item that sold in the period.
 export function useTopSellers(
   limit = 12,
-  sortBy: "quantity" | "revenue" = "quantity",
+  sortBy: TopSellerSort = "quantity",
   opts: TopSellersOptions = {},
 ) {
   const { from = null, to = null, order = "desc" } = opts;
@@ -56,11 +68,17 @@ export function useTopSellers(
       // that variant with its product name + option.
       const [listings, variants, products] = await Promise.all([
         pageAll<any>((f, t) => supabase.from("channel_listings").select("variant_id, channel, channel_sku, channel_variant_id").range(f, t)),
-        pageAll<any>((f, t) => supabase.from("variants").select("id, product_id, option1, option2").range(f, t)),
-        pageAll<any>((f, t) => supabase.from("products").select("id, name").range(f, t)),
+        pageAll<any>((f, t) => supabase.from("variants").select("id, product_id, option1, option2, cost_price").range(f, t)),
+        pageAll<any>((f, t) => supabase.from("products").select("id, name, cost_price").range(f, t)),
       ]);
       const productName = new Map<string, string>();
-      for (const p of products) productName.set(p.id, p.name);
+      const productCost = new Map<string, number>();
+      for (const p of products) { productName.set(p.id, p.name); if (Number(p.cost_price) > 0) productCost.set(p.id, Number(p.cost_price)); }
+      const variantCost = new Map<string, number>();
+      for (const v of variants) {
+        const c = Number(v.cost_price) > 0 ? Number(v.cost_price) : productCost.get(v.product_id);
+        if (c) variantCost.set(v.id, c);
+      }
       const vlabel = new Map<string, string>();
       for (const v of variants) {
         const opt = [v.option1, v.option2].filter(Boolean).join(" / ");
@@ -78,40 +96,49 @@ export function useTopSellers(
         if (l.channel_sku) index.set(`${l.channel}|${pid}|${l.channel_sku}`, l.variant_id);
         if (l.channel_variant_id) index.set(`${l.channel}|${pid}|${l.channel_variant_id}`, l.variant_id);
       }
-      const resolve = (o: any): { key: string; name: string } => {
+      const resolve = (o: any): { key: string; name: string; cost: number | null } => {
         const vid = o.product_id ? index.get(`${o.platform}|${o.product_id}|${o.sku}`) : undefined;
-        if (vid) return { key: vid, name: vlabel.get(vid) ?? o.item_name ?? "Unknown" };
-        return { key: `${o.product_id ?? "np"}::${o.sku ?? o.item_name ?? "?"}`, name: o.item_name ?? "Unknown" };
+        if (vid) return { key: vid, name: vlabel.get(vid) ?? o.item_name ?? "Unknown", cost: variantCost.get(vid) ?? null };
+        return { key: `${o.product_id ?? "np"}::${o.sku ?? o.item_name ?? "?"}`, name: o.item_name ?? "Unknown", cost: (o.product_id && productCost.get(o.product_id)) || null };
       };
 
-      const agg = new Map<string, { variant_key: string; item_name: string; sku: string | null; total_quantity: number; total_revenue: number; platforms: Set<string> }>();
+      const agg = new Map<string, { variant_key: string; item_name: string; sku: string | null; total_quantity: number; total_revenue: number; fees: number; cost: number; costKnown: boolean; platforms: Set<string> }>();
       for (const o of orders) {
         const r = resolve(o);
         const qty = o.quantity ?? 0;
         const rev = o.total_price ?? (o.unit_price ?? 0) * qty;
-        const existing = agg.get(r.key);
-        if (existing) {
-          existing.total_quantity += qty;
-          existing.total_revenue += rev;
-          existing.platforms.add(o.platform ?? "unknown");
-        } else {
-          agg.set(r.key, { variant_key: r.key, item_name: r.name, sku: o.sku ?? null, total_quantity: qty, total_revenue: rev, platforms: new Set([o.platform ?? "unknown"]) });
-        }
+        const f = FEES[o.platform] ?? FEES.squarespace;
+        const fee = rev > 0 ? rev * f.pct + f.fixed : 0;
+        const e = agg.get(r.key) ?? { variant_key: r.key, item_name: r.name, sku: o.sku ?? null, total_quantity: 0, total_revenue: 0, fees: 0, cost: 0, costKnown: true, platforms: new Set<string>() };
+        e.total_quantity += qty;
+        e.total_revenue += rev;
+        e.fees += fee;
+        if (r.cost == null) e.costKnown = false; else e.cost += r.cost * qty;
+        e.platforms.add(o.platform ?? "unknown");
+        agg.set(r.key, e);
       }
 
-      const sorted = Array.from(agg.values()).sort((a, b) => {
-        const diff = sortBy === "revenue" ? b.total_revenue - a.total_revenue : b.total_quantity - a.total_quantity;
-        return order === "asc" ? -diff : diff;
-      });
-
-      return sorted.slice(0, limit).map((s) => ({
-        variant_key: s.variant_key,
-        item_name: s.item_name,
-        sku: s.sku,
-        total_quantity: s.total_quantity,
-        total_revenue: s.total_revenue,
-        platforms: Array.from(s.platforms),
+      const rows: TopSeller[] = Array.from(agg.values()).map((a) => ({
+        variant_key: a.variant_key,
+        item_name: a.item_name,
+        sku: a.sku,
+        total_quantity: a.total_quantity,
+        total_revenue: Math.round(a.total_revenue * 100) / 100,
+        fees: Math.round(a.fees * 100) / 100,
+        total_profit: a.costKnown ? Math.round((a.total_revenue - a.fees - a.cost) * 100) / 100 : null,
+        platforms: Array.from(a.platforms),
       }));
+      const val = (x: TopSeller) =>
+        sortBy === "revenue" ? x.total_revenue : sortBy === "profit" ? x.total_profit : x.total_quantity;
+      rows.sort((a, b) => {
+        const va = val(a), vb = val(b);
+        // Items with no cost price always go to the bottom of the profit list.
+        if (va == null && vb == null) return 0;
+        if (va == null) return 1;
+        if (vb == null) return -1;
+        return order === "asc" ? va - vb : vb - va;
+      });
+      return limit > 0 ? rows.slice(0, limit) : rows;
     },
   });
 }
