@@ -206,7 +206,8 @@ export function tidyWebHtml(html: string): string {
     .replace(/(<p>)\s*<br\s*\/?>/gi, "$1")
     .replace(/<p>\s*<p>/gi, "<p>")
     .replace(/<\/p>\s*<\/p>/gi, "</p>")
-    .replace(/<p>(\s|&nbsp;|<br\s*\/?>)*<\/p>/gi, "");
+    // Empty paragraphs, including ones that only hold bold/italic tags around a line break.
+    .replace(/<p>(\s|&nbsp;|<br\s*\/?>|<\/?(?:b|strong|i|em|u|span)(?:\s[^>]*)?>)*<\/p>/gi, "");
   // Text left outside any paragraph (before the first <p> or between blocks) gets wrapped.
   h = h.replace(/(^|<\/(?:p|h\d|ul|ol|table)>)([^<]+)(?=<(?:p|h\d|ul|ol|table)\b|$)/gi, (_m, a, t) => (t.trim() ? `${a}<p>${t.trim()}</p>` : a));
   return h;
