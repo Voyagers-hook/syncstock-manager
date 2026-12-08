@@ -12,7 +12,7 @@ import { fetchItemInfo, generateOptions, isChoose, totalsFor, type BundleItem } 
 // Squarespace website, and saves it in SyncStock as ONE product with both shops linked.
 // All the work happens in the create-listing edge function.
 
-interface VariationRow { value: string; sku: string; price: string; webPrice: string; stock: string; photo: string; weightKg?: string; salePrice?: string; components?: BundleItem[]; cost?: string; specifics?: Record<string, string> }
+interface VariationRow { value: string; sku: string; price: string; webPrice: string; stock: string; photo: string; weightKg?: string; salePrice?: string; components?: BundleItem[]; cost?: string; specifics?: Record<string, string>; extra?: number }
 interface Aspect { name: string; required: boolean; mode: string; multi: boolean; usage: string; forVariations: boolean; values: string[] }
 interface Category { id: string; name: string; path: string }
 interface Setup {
@@ -161,6 +161,8 @@ const fee = (platform: "ebay" | "squarespace", price: number) => {
   return price > 0 ? price * r.pct + r.fixed : 0;
 };
 // Website price defaults to the eBay price minus 10%.
+// Bundle price plus a choice's extra (e.g. braid +£5). Blank stays blank.
+const plusExtra = (base: string, extra = 0) => (num(base) > 0 ? (Math.round((num(base) + extra) * 100) / 100).toFixed(2) : "");
 const suggestWeb = (price: string) => (num(price) > 0 ? (Math.round(num(price) * 0.9 * 100) / 100).toFixed(2) : "");
 
 // Shrink big photos before upload so they go up quickly (eBay's max is 7MB).
@@ -243,14 +245,21 @@ const CreateListingPage = ({ bundle = false }: { bundle?: boolean }) => {
       const old = new Map(s.variations.map((v) => [v.value, v]));
       const rows: VariationRow[] = options.map((o) => {
         const prev = old.get(o.value);
+        if (!prev) {
+          return { ...emptyVar(), price: plusExtra(s.optionPrice, o.extra), webPrice: plusExtra(s.optionWebPrice || suggestWeb(s.optionPrice), o.extra), value: o.value, specifics: o.specifics, components: o.components, extra: o.extra };
+        }
+        // The choice's extra price changed: move this option's prices by the difference.
+        const diff = o.extra - (prev.extra ?? 0);
         return {
-          ...(prev ?? { ...emptyVar(), price: s.optionPrice, webPrice: s.optionWebPrice || suggestWeb(s.optionPrice) }),
+          ...prev,
+          ...(diff ? { price: plusExtra(prev.price, diff), webPrice: plusExtra(prev.webPrice, diff) } : {}),
           value: o.value,
           specifics: o.specifics,
           components: o.components,
+          extra: o.extra,
         };
       });
-      const sig = (vs: VariationRow[], ns: string[]) => JSON.stringify([ns, vs.map((v) => [v.value, v.specifics, (v.components ?? []).map((c) => [c.variantId, c.qty])])]);
+      const sig = (vs: VariationRow[], ns: string[]) => JSON.stringify([ns, vs.map((v) => [v.value, v.specifics, v.extra ?? 0, (v.components ?? []).map((c) => [c.variantId, c.qty])])]);
       if (s.autoOptions && s.hasVariations && sig(s.variations, s.variationNames) === sig(rows, names)) return s;
       return { ...s, autoOptions: true, hasVariations: true, variationNames: names, variationName: names.join(" / "), variations: rows };
     });
@@ -653,17 +662,21 @@ const CreateListingPage = ({ bundle = false }: { bundle?: boolean }) => {
                         </div>
                         <div className="cl-row3">
                           <div className="fld">
-                            <label>eBay price for every option</label>
+                            <label>eBay price for every option <span className="cl-count">plus any extras</span></label>
                             <input inputMode="decimal" value={f.optionPrice} placeholder="£" onChange={(e) => {
                               const v = e.target.value;
-                              setF((s) => ({ ...s, optionPrice: v, optionWebPrice: s.optionWebPrice && s.optionWebPrice !== suggestWeb(s.optionPrice) ? s.optionWebPrice : suggestWeb(v), variations: s.variations.map((r) => ({ ...r, price: v, webPrice: r.webPrice && r.webPrice !== suggestWeb(r.price) ? r.webPrice : suggestWeb(v) })) }));
+                              setF((s) => ({ ...s, optionPrice: v, optionWebPrice: s.optionWebPrice && s.optionWebPrice !== suggestWeb(s.optionPrice) ? s.optionWebPrice : suggestWeb(v), variations: s.variations.map((r) => {
+                                const x = r.extra ?? 0;
+                                const autoWeb = !r.webPrice || r.webPrice === plusExtra(suggestWeb(s.optionPrice), x);
+                                return { ...r, price: plusExtra(v, x), webPrice: autoWeb ? plusExtra(suggestWeb(v), x) : r.webPrice };
+                              }) }));
                             }} />
                           </div>
                           <div className="fld">
-                            <label>Website price for every option <span className="cl-count">eBay minus 10%</span></label>
+                            <label>Website price for every option <span className="cl-count">eBay minus 10%, plus any extras</span></label>
                             <input inputMode="decimal" value={f.optionWebPrice} placeholder="£" onChange={(e) => {
                               const v = e.target.value;
-                              setF((s) => ({ ...s, optionWebPrice: v, variations: s.variations.map((r) => ({ ...r, webPrice: v })) }));
+                              setF((s) => ({ ...s, optionWebPrice: v, variations: s.variations.map((r) => ({ ...r, webPrice: plusExtra(v, r.extra ?? 0) })) }));
                             }} />
                           </div>
                           <div className="fld"><label>&nbsp;</label><div className="note" style={{ margin: 0 }}>Change any single option's price in the Variations section.</div></div>
@@ -734,10 +747,10 @@ const CreateListingPage = ({ bundle = false }: { bundle?: boolean }) => {
                 <div className="note" style={{ marginBottom: 0 }}>
                   The bundle's stock is the number you can make from what's in stock. When a bundle sells on eBay or the website, each item comes out of stock and every listing is updated. If an item sells on its own, the bundle goes down too.
                   {f.autoOptions
-                    ? " Each item set to customer chooses becomes a dropdown on eBay and the website. Each option takes the exact size or colour picked out of stock."
+                    ? " Each customer choice becomes a dropdown on eBay and the website. Each option takes the exact item picked out of stock, and costs the bundle price plus that choice's extra."
                     : f.hasVariations
                     ? " Each option has its own items, for example a jacket in that size."
-                    : " Pick \"Whole listing, customer chooses\" when searching to let the buyer choose a size or colour, or tick options in the Variations section to set up sizes yourself."}
+                    : " Add fixed items for what goes in every bundle. To let the buyer pick, use \"Add a choice for the customer\" and add the items they can choose between (for example standard line or braid), or pick \"Whole listing, customer chooses\" when searching for a size or colour."}
                 </div>
               </Section>
             )}

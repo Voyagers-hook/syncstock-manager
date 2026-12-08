@@ -4,15 +4,17 @@ import { supabase } from "@/integrations/supabase/client";
 // made of (see push-stock). These helpers keep the app from setting a bundle's stock by hand
 // and put a returned bundle's items back into stock.
 
-export interface BundleChoice { variantId: string; label: string; on: boolean }
+// One choice in a "customer chooses" dropdown. Choices can come from different listings
+// (standard line or braid), and each can cost extra on top of the bundle price.
+export interface BundleChoice { variantId: string; label: string; on: boolean; extra?: number }
 
 export interface BundleItem {
   variantId: string; // the item, for a fixed item; empty for "customer chooses"
   qty: number;
   label: string; // kept so drafts show the item names without a lookup
   // "fixed": this exact variant goes in every bundle.
-  // "choose": the whole listing goes in, and the customer picks the size or colour from a
-  // dropdown. Each ticked choice becomes part of the bundle's options.
+  // "choose": the customer picks one item from a dropdown. The choices can be the sizes of one
+  // listing, or items from several listings. Each ticked choice becomes part of the options.
   mode?: "fixed" | "choose";
   productId?: string;
   optionName?: string; // the dropdown name the customer sees, e.g. "Line size"
@@ -156,7 +158,7 @@ export function guessOptionName(values: string[]): string {
 
 // The bundle options made from the "customer chooses" items: one option for every mix of
 // ticked choices, each with the exact items that go in it.
-export interface GeneratedOption { value: string; specifics: Record<string, string>; components: BundleItem[] }
+export interface GeneratedOption { value: string; specifics: Record<string, string>; components: BundleItem[]; extra: number }
 function mergeSame<T extends { variantId: string; qty: number }>(list: T[]): T[] {
   const out: T[] = [];
   for (const c of list) {
@@ -171,11 +173,11 @@ export function generateOptions(items: BundleItem[]): { names: string[]; options
   const choose = items.filter(isChoose).map((i) => ({ ...i, choices: (i.choices ?? []).filter((c) => c.on) }));
   const names = choose.map((c, n) => (c.optionName || "").trim() || `Option ${n + 1}`);
   if (!choose.length || choose.some((c) => !c.choices.length)) return { names, options: [] };
-  let combos: { specifics: Record<string, string>; comps: BundleItem[] }[] = [{ specifics: {}, comps: [] }];
+  let combos: { specifics: Record<string, string>; comps: BundleItem[]; extra: number }[] = [{ specifics: {}, comps: [], extra: 0 }];
   choose.forEach((c, n) => {
     const next: typeof combos = [];
     for (const combo of combos) for (const ch of c.choices) {
-      next.push({ specifics: { ...combo.specifics, [names[n]]: ch.label }, comps: [...combo.comps, { variantId: ch.variantId, qty: c.qty, label: ch.label, mode: "fixed" }] });
+      next.push({ specifics: { ...combo.specifics, [names[n]]: ch.label }, comps: [...combo.comps, { variantId: ch.variantId, qty: c.qty, label: ch.label, mode: "fixed" }], extra: combo.extra + (Number(ch.extra) || 0) });
       if (next.length > 1000) break;
     }
     combos = next;
@@ -187,6 +189,7 @@ export function generateOptions(items: BundleItem[]): { names: string[]; options
       specifics: c.specifics,
       // The same item picked twice (e.g. Garlic and Garlic) becomes one line with qty 2.
       components: mergeSame([...fixed.map((f) => ({ variantId: f.variantId, qty: f.qty, label: f.label, mode: "fixed" as const })), ...c.comps]),
+      extra: Math.round(c.extra * 100) / 100,
     })),
   };
 }
