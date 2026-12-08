@@ -190,14 +190,35 @@ async function photoToBase64(file: File): Promise<string> {
   }
 }
 
+// The text editor writes each line as a <div> and each blank line as <div><br></div>.
+// Squarespace turns every one of those into a full paragraph, so a blank line between two
+// paragraphs shows as a huge gap. Tidy it into plain paragraphs: one <p> per paragraph, no
+// empty ones, and a double line break starts a new paragraph instead of leaving a gap.
+export function tidyWebHtml(html: string): string {
+  let h = (html || "").trim();
+  if (!h) return "";
+  if (!/<(p|div|h\d|ul|ol|table)\b/i.test(h)) h = `<p>${h}</p>`;
+  h = h
+    .replace(/<div(\s[^>]*)?>/gi, "<p>")
+    .replace(/<\/div>/gi, "</p>")
+    .replace(/(<br\s*\/?>\s*){2,}/gi, "</p><p>")
+    .replace(/<br\s*\/?>\s*(<\/p>)/gi, "$1")
+    .replace(/(<p>)\s*<br\s*\/?>/gi, "$1")
+    .replace(/<p>\s*<p>/gi, "<p>")
+    .replace(/<\/p>\s*<\/p>/gi, "</p>")
+    .replace(/<p>(\s|&nbsp;|<br\s*\/?>)*<\/p>/gi, "");
+  // Text left outside any paragraph (before the first <p> or between blocks) gets wrapped.
+  h = h.replace(/(^|<\/(?:p|h\d|ul|ol|table)>)([^<]+)(?=<(?:p|h\d|ul|ol|table)\b|$)/gi, (_m, a, t) => (t.trim() ? `${a}<p>${t.trim()}</p>` : a));
+  return h;
+}
+
 // Plain description for the website: the text plus the numbers as a simple table.
 function websiteHtml(product: string, specs: SpecRow[], title: string): string {
   const rows = specRowsWithBrand(specs, title).filter((r) => r[0].trim() && r[1].trim());
   const table = rows.length
     ? `<h3>The numbers</h3><table>${rows.map((r) => `<tr><td><strong>${escapeHtml(r[0])}</strong></td><td>${escapeHtml(r[1])}</td></tr>`).join("")}</table>`
     : "";
-  const body = (product || "").trim();
-  return (body && !body.startsWith("<") ? `<p>${body}</p>` : body) + table;
+  return tidyWebHtml(product) + table;
 }
 
 const CreateListingPage = ({ bundle = false }: { bundle?: boolean }) => {

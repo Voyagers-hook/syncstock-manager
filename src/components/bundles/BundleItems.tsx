@@ -205,7 +205,7 @@ export function BundleItems({
                       <input type="checkbox" checked={c.on} onChange={(e) => editChoice(k, { on: e.target.checked })} aria-label="Offer this choice" />
                       <input value={c.label} onChange={(e) => editChoice(k, { label: e.target.value })} placeholder="e.g. Braided line" />
                       <span style={{ color: inf && inf.stock < it.qty ? "var(--out)" : "var(--muted)" }}>
-                        {inf ? `${inf.label} · ${inf.stock} in stock · ${inf.cost != null ? gbp(inf.cost * it.qty) : "no cost set"}` : "Loading…"}
+                        {inf ? `${inf.label} · ${inf.stock} in stock · cost ${inf.cost != null ? gbp(inf.cost * it.qty) : "not set"} · eBay ${inf.ebayPrice ? gbp(inf.ebayPrice * it.qty) : "not listed"} · web ${inf.webPrice ? gbp(inf.webPrice * it.qty) : "not listed"}` : "Loading…"}
                       </span>
                       <input
                         inputMode="decimal"
