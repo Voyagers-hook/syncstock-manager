@@ -10,6 +10,18 @@ const gbp = (n: number) => "£" + (Math.round(n * 100) / 100).toFixed(2);
 //    listing or items from different listings (standard line or braid), and any choice can
 //    cost extra on top of the bundle price.
 
+// eBay allows 65 characters for each choice in a dropdown.
+const MAX_CHOICE = 65;
+// A short default name for a choice: the size/flavour if it has one, else the first few
+// words of the listing title, cut at a word so it stays under eBay's limit.
+function shortName(text: string, max = 40): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max);
+  const sp = cut.lastIndexOf(" ");
+  return (sp > 15 ? cut.slice(0, sp) : cut).replace(/[\s,\-–]+$/, "");
+}
+
 // Search box for adding another item to a "customer chooses" dropdown.
 function ChoiceAdder({ onPick }: { onPick: (r: ItemInfo) => void }) {
   const [q, setQ] = useState("");
@@ -98,7 +110,7 @@ export function BundleItems({
       if (vars.length < 2) { toast.message("That listing only has one option, so it's been added as a fixed item."); if (vars[0]) addFixed(vars[0]); return; }
       const used = new Map<string, number>();
       const choices = vars.map((v) => {
-        let label = (v.option || v.label).trim();
+        let label = v.option ? v.option.trim() : shortName(v.label);
         const n = (used.get(label) ?? 0) + 1;
         used.set(label, n);
         if (n > 1) label = `${label} (${n})`;
@@ -178,6 +190,7 @@ export function BundleItems({
         const labels = choices.filter((c) => c.on).map((c) => c.label.trim().toLowerCase());
         const dupes = labels.length !== new Set(labels).size;
         const blank = choices.some((c) => c.on && !c.label.trim());
+        const long = choices.some((c) => c.on && c.label.length > MAX_CHOICE);
         return (
           <div key={(it.productId ?? "") + i} className="cl-vars" style={{ padding: 12 }}>
             <div style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 10 }}>
@@ -203,7 +216,17 @@ export function BundleItems({
                   return (
                     <div key={c.variantId} style={{ display: "contents", opacity: c.on ? 1 : 0.55 }}>
                       <input type="checkbox" checked={c.on} onChange={(e) => editChoice(k, { on: e.target.checked })} aria-label="Offer this choice" />
-                      <input value={c.label} onChange={(e) => editChoice(k, { label: e.target.value })} placeholder="e.g. Braided line" />
+                      <div>
+                        <input
+                          value={c.label}
+                          onChange={(e) => editChoice(k, { label: e.target.value })}
+                          placeholder="e.g. Braided line"
+                          style={c.label.length > MAX_CHOICE ? { borderColor: "var(--out)" } : undefined}
+                        />
+                        {c.label.length > MAX_CHOICE && (
+                          <small style={{ color: "var(--out)", display: "block" }}>{c.label.length} characters. eBay allows {MAX_CHOICE}, so shorten it.</small>
+                        )}
+                      </div>
                       <span style={{ color: inf && inf.stock < it.qty ? "var(--out)" : "var(--muted)" }}>
                         {inf ? `${inf.label} · ${inf.stock} in stock · cost ${inf.cost != null ? gbp(inf.cost * it.qty) : "not set"} · eBay ${inf.ebayPrice ? gbp(inf.ebayPrice * it.qty) : "not listed"} · web ${inf.webPrice ? gbp(inf.webPrice * it.qty) : "not listed"}` : "Loading…"}
                       </span>
@@ -223,12 +246,12 @@ export function BundleItems({
                 })}
               </div>
             )}
-            {(dupes || blank) && <div className="lt-note warn" style={{ marginTop: 8 }}>{blank ? "Give every choice a name the customer will see." : "Two choices have the same name. Rename one so the customer can tell them apart."}</div>}
+            {(dupes || blank || long) && <div className="lt-note warn" style={{ marginTop: 8 }}>{blank ? "Give every choice a name the customer will see." : long ? `A choice name is over ${MAX_CHOICE} characters. Shorten it in the "Customer sees" box.` : "Two choices have the same name. Rename one so the customer can tell them apart."}</div>}
             <ChoiceAdder
               onPick={(r) => {
                 if (choices.some((c) => c.variantId === r.variantId)) { toast.message("That item is already in this dropdown."); return; }
-                const base = (r.option || r.productName || r.label).trim();
-                const label = choices.some((c) => c.label.trim().toLowerCase() === base.toLowerCase()) ? r.label : base;
+                const base = shortName(r.option || r.productName || r.label);
+                const label = choices.some((c) => c.label.trim().toLowerCase() === base.toLowerCase()) ? shortName(r.label, MAX_CHOICE) : base;
                 // A dropdown made from several listings no longer belongs to one listing.
                 upd(i, { choices: [...choices, { variantId: r.variantId, label, on: true, extra: 0 }], ...(it.productId && r.productId !== it.productId ? { productId: undefined } : {}) });
               }}
