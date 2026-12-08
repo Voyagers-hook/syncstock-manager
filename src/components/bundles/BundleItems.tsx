@@ -131,7 +131,7 @@ export function BundleItems({
   }
 
   const t = totalsFor(items, info);
-  const cols = "minmax(200px,1fr) 64px 70px 80px 80px 40px";
+  const cols = "minmax(200px,1fr) 64px 70px 80px 100px 40px";
   const fixedRows = items.map((it, i) => ({ it, i })).filter(({ it }) => !isChoose(it));
   const chooseRows = items.map((it, i) => ({ it, i })).filter(({ it }) => isChoose(it));
   const upd = (i: number, patch: Partial<BundleItem>) => onChange(items.map((x, j) => (j === i ? { ...x, ...patch } : x)));
@@ -162,7 +162,7 @@ export function BundleItems({
                 {qtyInput(it, i)}
                 <span style={{ fontSize: 13, color: short ? "var(--out)" : undefined, fontWeight: short ? 700 : undefined }}>{inf ? inf.stock : "-"}</span>
                 <span style={{ fontSize: 13 }}>{inf?.cost != null ? gbp(inf.cost * it.qty) : "Not set"}</span>
-                <span style={{ fontSize: 13 }}>{inf?.price ? gbp(inf.price * it.qty) : "-"}</span>
+                <span style={{ fontSize: 12 }}>{inf ? <>{inf.ebayPrice ? `eBay ${gbp(inf.ebayPrice * it.qty)}` : "Not on eBay"}<br />{inf.webPrice ? `Web ${gbp(inf.webPrice * it.qty)}` : "Not on web"}</> : "-"}</span>
                 <button className="btn ghost" aria-label="Remove item" onClick={() => onChange(items.filter((_, j) => j !== i))}>×</button>
               </div>
             );
@@ -291,7 +291,8 @@ export function BundleItems({
         <div className="cl-profit">
           <div><span>Bundles you can make</span><b className={t.stock > 0 ? "plain" : "neg"}>{t.stock}</b></div>
           <div><span>Cost of the items{t.costKnown ? "" : " (some costs not set)"}</span><b className="plain">{gbp(t.cost)}</b></div>
-          <div><span>Items bought separately</span><b className="plain">{gbp(t.rrp)}</b></div>
+          <div><span>Items bought separately on eBay</span><b className="plain">{gbp(t.rrpEbay)}</b></div>
+          <div><span>Items bought separately on the website</span><b className="plain">{gbp(t.rrpWeb)}</b></div>
         </div>
       )}
     </div>

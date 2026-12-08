@@ -32,6 +32,8 @@ export interface ItemInfo {
   stock: number;
   cost: number | null;
   price: number; // website price, else eBay price
+  ebayPrice: number; // 0 if it isn't on eBay
+  webPrice: number; // 0 if it isn't on the website
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -98,15 +100,20 @@ export async function fetchItemInfo(ids: string[]): Promise<Map<string, ItemInfo
       stock: stock.get(v.id) ?? 0,
       cost: v.cost_price ?? v.products?.cost_price ?? null,
       price: Number(web?.sq_base_price ?? web?.channel_price ?? eb?.channel_price ?? 0),
+      ebayPrice: Number(eb?.channel_price ?? 0),
+      webPrice: Number(web?.sq_base_price ?? web?.channel_price ?? 0),
     });
   }
   return out;
 }
 
-export interface BundleTotals { stock: number; cost: number; costKnown: boolean; rrp: number }
+// rrp: website prices (eBay where an item isn't on the website). rrpEbay / rrpWeb: what the
+// items cost bought separately on each shop, using the other shop's price for an item
+// that isn't listed there.
+export interface BundleTotals { stock: number; cost: number; costKnown: boolean; rrp: number; rrpEbay: number; rrpWeb: number }
 
 export function totalsFor(items: BundleItem[], info: Map<string, ItemInfo> | undefined): BundleTotals {
-  let stock = Infinity, cost = 0, rrp = 0, costKnown = true;
+  let stock = Infinity, cost = 0, rrp = 0, rrpEbay = 0, rrpWeb = 0, costKnown = true;
   for (const it of items) {
     if (isChoose(it)) continue; // depends on what the customer picks; worked out per option
     const i = info?.get(it.variantId);
@@ -114,8 +121,11 @@ export function totalsFor(items: BundleItem[], info: Map<string, ItemInfo> | und
     stock = Math.min(stock, i ? Math.floor(i.stock / q) : 0);
     if (i?.cost == null) costKnown = false; else cost += i.cost * q;
     rrp += (i?.price ?? 0) * q;
+    rrpEbay += (i?.ebayPrice || i?.webPrice || 0) * q;
+    rrpWeb += (i?.webPrice || i?.ebayPrice || 0) * q;
   }
-  return { stock: items.length && Number.isFinite(stock) ? stock : 0, cost: Math.round(cost * 100) / 100, costKnown, rrp: Math.round(rrp * 100) / 100 };
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  return { stock: items.length && Number.isFinite(stock) ? stock : 0, cost: r2(cost), costKnown, rrp: r2(rrp), rrpEbay: r2(rrpEbay), rrpWeb: r2(rrpWeb) };
 }
 
 // Search normal (non-bundle) items by name or SKU, one row per option.

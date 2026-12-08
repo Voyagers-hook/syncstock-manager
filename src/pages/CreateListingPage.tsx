@@ -699,7 +699,8 @@ const CreateListingPage = ({ bundle = false }: { bundle?: boolean }) => {
                             <>
                               <div className="cl-profit" style={{ marginTop: 10 }}>
                                 <div><span>Cost of the items{missing ? " (some costs not set)" : ""}</span><b className="plain">{range(tots.map((t) => t.cost))}</b></div>
-                                <div><span>Items bought separately</span><b className="plain">{range(tots.map((t) => t.rrp))}</b></div>
+                                <div><span>Items bought separately on eBay</span><b className="plain">{range(tots.map((t) => t.rrpEbay))}</b></div>
+                                <div><span>Items bought separately on the website</span><b className="plain">{range(tots.map((t) => t.rrpWeb))}</b></div>
                                 <div><span>Bundles you can make</span><b className="plain">{tots.reduce((n, t) => n + t.stock, 0)} across all options</b></div>
                               </div>
                               <div className="cl-profit" style={{ marginTop: 10 }}>
