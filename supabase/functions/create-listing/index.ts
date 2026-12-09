@@ -630,6 +630,33 @@ function fillSkus(L: Listing, ebayItemId: string | null) {
   } else if (!L.sku?.trim()) L.sku = base;
 }
 
+// Same tidy-up the SyncStock page does, repeated here so a description is always cleaned
+// before it reaches Squarespace, even from an out-of-date copy of the page.
+function tidyWebHtml(html: string): string {
+  let h = (html || "").trim();
+  if (!h) return "";
+  if (!/<(p|div|h\d|ul|ol|table)\b/i.test(h)) h = `<p>${h}</p>`;
+  h = h
+    .replace(/<div(\s[^>]*)?>/gi, "<p>")
+    .replace(/<\/div>/gi, "</p>")
+    .replace(/(<br\s*\/?>\s*){2,}/gi, "</p><p>")
+    .replace(/<br\s*\/?>\s*(<\/p>)/gi, "$1")
+    .replace(/(<p>)\s*<br\s*\/?>/gi, "$1")
+    .replace(/<p>\s*<p>/gi, "<p>")
+    .replace(/<\/p>\s*<\/p>/gi, "</p>")
+    // Empty paragraphs, including ones that only hold bold/italic tags around a line break.
+    .replace(/<p>(\s|&nbsp;|<br\s*\/?>|<\/?(?:b|strong|i|em|u|span)(?:\s[^>]*)?>)*<\/p>/gi, "");
+  // Text left outside any paragraph (before the first <p> or between blocks) gets wrapped.
+  h = h.replace(/(^|<\/(?:p|h\d|ul|ol|table)>)([^<]+)(?=<(?:p|h\d|ul|ol|table)\b|$)/gi, (_m, a, t) => (t.trim() ? `${a}<p>${t.trim()}</p>` : a));
+  return h;
+}
+
+// Tidy the text part only; the numbers table after it is left as it is.
+function tidyDescription(html: string): string {
+  const i = html.indexOf("<h3>The numbers</h3>");
+  return i >= 0 ? tidyWebHtml(html.slice(0, i)) + html.slice(i) : tidyWebHtml(html);
+}
+
 function slugify(s: string) {
   return s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 200);
 }
@@ -665,7 +692,7 @@ async function createSquarespace(supabase: any, L: Listing) {
     type: "PHYSICAL",
     storePageId: w.storePageId,
     name: (w.title || L.title).trim().slice(0, 200),
-    description: L.websiteHtml || "",
+    description: tidyDescription(L.websiteHtml || ""),
     isVisible: !!w.visible,
     tags: [...new Set((w.tags || []).map((t) => t.trim()).filter(Boolean))].slice(0, 100),
     variants,

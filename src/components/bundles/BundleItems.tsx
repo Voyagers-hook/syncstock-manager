@@ -22,6 +22,34 @@ function shortName(text: string, max = 40): string {
   return (sp > 15 ? cut.slice(0, sp) : cut).replace(/[\s,\-–]+$/, "");
 }
 
+// Extra price box. Keeps what you type as text (so "0.", "0.7" and "0.75" all work) and
+// passes the number up as you go. Blank or 0 means no extra.
+function ExtraInput({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  const [text, setText] = useState(value ? String(value) : "");
+  useEffect(() => {
+    // Follow outside changes (a draft loading), but leave half-typed text alone.
+    if ((Number(text) || 0) !== (value || 0)) setText(value ? String(value) : "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+  return (
+    <input
+      inputMode="decimal"
+      value={text}
+      placeholder="+£0.00"
+      onChange={(e) => {
+        let t = e.target.value.replace(/[^0-9.]/g, "");
+        const dot = t.indexOf(".");
+        if (dot >= 0) t = t.slice(0, dot + 1) + t.slice(dot + 1).replace(/\./g, "").slice(0, 2);
+        setText(t);
+        const n = Number(t);
+        onChange(Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0);
+      }}
+      onBlur={() => { const n = Number(text); setText(Number.isFinite(n) && n > 0 ? n.toFixed(2) : ""); }}
+      aria-label="Extra price for this choice"
+    />
+  );
+}
+
 // Search box for adding another item to a "customer chooses" dropdown.
 function ChoiceAdder({ onPick }: { onPick: (r: ItemInfo) => void }) {
   const [q, setQ] = useState("");
@@ -230,16 +258,7 @@ export function BundleItems({
                       <span style={{ color: inf && inf.stock < it.qty ? "var(--out)" : "var(--muted)" }}>
                         {inf ? `${inf.label} · ${inf.stock} in stock · cost ${inf.cost != null ? gbp(inf.cost * it.qty) : "not set"} · eBay ${inf.ebayPrice ? gbp(inf.ebayPrice * it.qty) : "not listed"} · web ${inf.webPrice ? gbp(inf.webPrice * it.qty) : "not listed"}` : "Loading…"}
                       </span>
-                      <input
-                        inputMode="decimal"
-                        value={c.extra ? String(c.extra) : ""}
-                        placeholder="+£0"
-                        onChange={(e) => {
-                          const v = Number(e.target.value.replace(/[^0-9.]/g, ""));
-                          editChoice(k, { extra: Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : 0 });
-                        }}
-                        aria-label="Extra price for this choice"
-                      />
+                      <ExtraInput value={c.extra ?? 0} onChange={(n) => editChoice(k, { extra: n })} />
                       <button className="btn ghost" aria-label="Remove choice" onClick={() => setChoices(choices.filter((_, m) => m !== k))}>×</button>
                     </div>
                   );
