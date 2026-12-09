@@ -46,6 +46,7 @@ interface Listing {
   categoryId: string;
   storeCategoryId?: string;        // eBay Store (shop) category
   storeCategory2Id?: string;       // optional second Store category
+  shippingProfileId?: string;      // eBay postage policy; blank = the one your live listings use
   specifics: Record<string, string[]>;
   variationName?: string;         // e.g. "Colour"
   // More than one dropdown (e.g. "Line size" and "Lure colour"). When set, each variation
@@ -154,6 +155,19 @@ Deno.serve(async (req) => {
         out.storePagesError = e.message;
       }
       return json(out);
+    }
+
+    if (action === "shipping_policies") {
+      // Every eBay postage (shipping) business policy on the account, for the postage dropdown.
+      const token = await userToken(supabase);
+      const xml = await trading(token, "GetUserPreferences", `<ShowSellerProfilePreferences>true</ShowSellerProfilePreferences>`);
+      const r = ebayResult(xml);
+      if (!r.success) throw new Error(r.errors.join(" ") || "Couldn't read your eBay postage policies.");
+      const policies = [...xml.matchAll(/<SupportedSellerProfile>([\s\S]*?)<\/SupportedSellerProfile>/g)]
+        .map(([, b]) => ({ id: tag(b, "ProfileID") || "", name: tag(b, "ProfileName") || "", type: tag(b, "ProfileType") || "", summary: tag(b, "ShortSummary") || "", isDefault: tag(b, "CategoryGroup") ? /<IsDefault>true<\/IsDefault>/.test(b) : false }))
+        .filter((p) => p.id && p.type === "SHIPPING")
+        .sort((a, b) => a.name.localeCompare(b.name));
+      return json({ ok: true, policies });
     }
 
     if (action === "store_categories") {
@@ -563,7 +577,7 @@ function itemXml(L: Listing, d: any): string {
     ${specifics ? `<ItemSpecifics>${specifics}</ItemSpecifics>` : ""}
     ${L.storeCategoryId ? `<Storefront><StoreCategoryID>${esc(L.storeCategoryId)}</StoreCategoryID>${L.storeCategory2Id ? `<StoreCategory2ID>${esc(L.storeCategory2Id)}</StoreCategory2ID>` : ""}</Storefront>` : ""}
     <SellerProfiles>
-      <SellerShippingProfile><ShippingProfileID>${esc(d.shipping.id)}</ShippingProfileID></SellerShippingProfile>
+      <SellerShippingProfile><ShippingProfileID>${esc(L.shippingProfileId || d.shipping.id)}</ShippingProfileID></SellerShippingProfile>
       <SellerReturnProfile><ReturnProfileID>${esc(d.returns.id)}</ReturnProfileID></SellerReturnProfile>
       <SellerPaymentProfile><PaymentProfileID>${esc(d.payment.id)}</PaymentProfileID></SellerPaymentProfile>
     </SellerProfiles>

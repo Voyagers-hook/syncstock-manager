@@ -57,6 +57,7 @@ interface FormState {
   variationName: string;
   variations: VariationRow[];
   storeCategoryId: string; // eBay Store (shop) category — optional
+  shippingProfileId?: string; // eBay postage policy; blank = the one the live listings use
   toEbay: boolean;
   toWebsite: boolean;
   storePageId: string;
@@ -111,6 +112,7 @@ const blank = (isBundle = false): FormState => ({
   variationName: "Colour",
   variations: [],
   storeCategoryId: "",
+  shippingProfileId: "",
   toEbay: true,
   toWebsite: true,
   storePageId: "",
@@ -233,6 +235,12 @@ const CreateListingPage = ({ bundle = false }: { bundle?: boolean }) => {
   const setupQ = useQuery({ queryKey: ["create-listing-setup"], queryFn: () => cl<Setup>({ action: "setup" }), staleTime: 30 * 60 * 1000 });
   const draftsQ = useQuery({ queryKey: ["listing-drafts"], queryFn: async () => (await cl<{ drafts: Draft[] }>({ action: "drafts" })).drafts });
   const setup = setupQ.data;
+  const postageQ = useQuery({
+    queryKey: ["create-listing-postage"],
+    queryFn: () => cl<{ policies: { id: string; name: string; summary: string }[] }>({ action: "shipping_policies" }),
+    staleTime: 30 * 60 * 1000,
+  });
+  const postage = postageQ.data?.policies ?? [];
 
   // ── bundles: live stock and cost of the items, and the bundle figures worked out from them ──
   const bundleIds = useMemo(
@@ -399,6 +407,7 @@ const CreateListingPage = ({ bundle = false }: { bundle?: boolean }) => {
       websiteHtml: webHtml,
       categoryId: f.category?.id ?? "",
       storeCategoryId: f.storeCategoryId || undefined,
+      shippingProfileId: f.shippingProfileId || undefined,
       specifics,
       variationName: f.hasVariations ? (f.autoOptions ? f.variationNames[0] : f.variationName.trim()) : undefined,
       variationNames: f.hasVariations && f.autoOptions ? f.variationNames : undefined,
@@ -827,13 +836,29 @@ const CreateListingPage = ({ bundle = false }: { bundle?: boolean }) => {
                   <div className="lt-note warn">Couldn't load your eBay policies: {(setupQ.error as Error).message}</div>
                 ) : (
                   <>
-                    <div className="cl-tiles">
-                      <div><b>Free standard</b><small>2 to 5 working days</small></div>
-                      <div><b>Express £6.99</b><small>Offered at checkout</small></div>
-                      <div><b>30-day returns</b><small>Same as your other listings</small></div>
+                    <div className="fld" style={{ marginBottom: 10 }}>
+                      <label>eBay postage policy</label>
+                      <select value={f.shippingProfileId ?? ""} onChange={(e) => set("shippingProfileId", e.target.value)}>
+                        <option value="">Your usual ({String(setup?.ebay.shipping.name ?? "standard").replace(/\s*\(\d+\)$/, "")})</option>
+                        {postage.map((p) => (
+                          <option key={p.id} value={p.id}>{p.name.replace(/\s*\(\d+\)$/, "")}</option>
+                        ))}
+                      </select>
+                      {postageQ.isError && <small style={{ color: "var(--out)" }}>Couldn't load your postage policies, so it will use your usual one.</small>}
+                      {(() => {
+                        const pick = postage.find((p) => p.id === f.shippingProfileId);
+                        return pick?.summary ? <small style={{ color: "var(--muted)", display: "block", marginTop: 4 }}>{pick.summary}</small> : null;
+                      })()}
                     </div>
+                    {!f.shippingProfileId && (
+                      <div className="cl-tiles">
+                        <div><b>Free standard</b><small>2 to 5 working days</small></div>
+                        <div><b>Express £6.99</b><small>Offered at checkout</small></div>
+                        <div><b>30-day returns</b><small>Same as your other listings</small></div>
+                      </div>
+                    )}
                     <div className="note" style={{ marginBottom: 0 }}>
-                      Uses the same eBay policies as your live listings: {[setup?.ebay.shipping.name, setup?.ebay.returns.name].filter(Boolean).map((n) => String(n).replace(/\s*\(\d+\)$/, "")).join(", ")}. Dispatch within{" "}
+                      Returns and payment use the same eBay policies as your live listings: {[setup?.ebay.returns.name].filter(Boolean).map((n) => String(n).replace(/\s*\(\d+\)$/, "")).join(", ")}. Dispatch within{" "}
                       {setup?.ebay.dispatchDays} working day{setup?.ebay.dispatchDays === "1" ? "" : "s"} from {setup?.ebay.location}.
                     </div>
                     <div className="lt-checks" style={{ margin: "12px 0 0" }}>
