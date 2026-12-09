@@ -9,6 +9,10 @@ const corsHeaders = {
 const EBAY_API_BASE = "https://api.ebay.com";
 const SQ_API_BASE = "https://api.squarespace.com/1.0";
 
+function xmlDecode(s: string): string {
+  return s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n))).replace(/&amp;/g, "&");
+}
+
 // XML-escape a string so it can be safely inserted into XML templates
 function xmlEscape(s: string): string {
   return s.replace(/&/g, "&amp;")
@@ -36,6 +40,20 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   const body = await req.json().catch(() => null);
+
+  // { action: "resync_item", itemId } re-sends every option's stock and price for one eBay
+  // listing in a single call, using the values in SyncStock. Used to bring an eBay listing
+  // back in line after updates failed to reach it.
+  if (body?.action === "resync_item" && body?.itemId) {
+    const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    try {
+      const out = await resyncEbayItem(sb, String(body.itemId).replace(/\D/g, ""));
+      return new Response(JSON.stringify({ ok: true, ...out }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    } catch (e: any) {
+      return new Response(JSON.stringify({ ok: false, error: e.message }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
+  }
+
   const parsed = BodySchema.safeParse(body);
   if (!parsed.success) {
     return new Response(JSON.stringify({ error: "Invalid body", details: parsed.error.issues }), {
@@ -222,10 +240,15 @@ async function getVariationSpecificsFromEbay(
       const nameMatch = nvl.match(/<Name>(.*?)<\/Name>/);
       const valueMatch = nvl.match(/<Value>(.*?)<\/Value>/);
       if (nameMatch && valueMatch) {
-        pairs.push({ name: nameMatch[1], value: valueMatch[1] });
-        if (valueMatch[1].trim() === valueToFind.trim()) matchFound = true;
+        const value = xmlDecode(valueMatch[1]);
+        pairs.push({ name: xmlDecode(nameMatch[1]), value });
+        if (value.trim() === valueToFind.trim()) matchFound = true;
       }
     }
+    // Listings with several dropdowns store the option as every value joined with " / "
+    // (e.g. "Pink / SPRO 3g / Size 6"), so match the whole set as well as single values.
+    if (!matchFound && pairs.length > 1 && pairs.map((p) => p.value.trim()).join(" / ") === valueToFind.trim()) matchFound = true;
+    if (matchFound && pairs.length > 1 && pairs.map((p) => p.value.trim()).join(" / ") !== valueToFind.trim() && valueToFind.includes(" / ")) matchFound = false;
 
     if (matchFound && pairs.length > 0) return pairs;
   }
@@ -398,6 +421,58 @@ async function reviseItemVariation(
     throw new Error(errMatch ? errMatch[1] : "eBay ReviseItem returned Failure");
   }
   return "ok (via VariationSpecifics)";
+}
+
+// Re-send stock and price for every option of one eBay listing in one ReviseFixedPriceItem.
+// Each option is matched to eBay by its dropdown values (all of them, joined " / ").
+async function resyncEbayItem(supabase: any, itemId: string) {
+  const { data: rows, error } = await supabase
+    .from("channel_listings")
+    .select("variant_id, channel_variant_id, channel_price")
+    .eq("channel", "ebay").eq("channel_product_id", `v1|${itemId}|0`);
+  if (error) throw new Error(error.message);
+  if (!rows?.length) throw new Error("No SyncStock options are linked to that eBay listing.");
+  const { data: inv } = await supabase.from("inventory").select("variant_id, total_stock").in("variant_id", rows.map((r: any) => r.variant_id));
+  const stock = new Map<string, number>((inv ?? []).map((i: any) => [i.variant_id, Math.max(0, i.total_stock ?? 0)]));
+
+  const token = await getEbayAccessToken(supabase);
+  const get = await fetch(`${EBAY_API_BASE}/ws/api.dll`, {
+    method: "POST",
+    headers: { "X-EBAY-API-CALL-NAME": "GetItem", "X-EBAY-API-SITEID": "3", "X-EBAY-API-COMPATIBILITY-LEVEL": "1451", "Content-Type": "text/xml" },
+    body: `<?xml version="1.0" encoding="utf-8"?><GetItemRequest xmlns="urn:ebay:apis:eBLBaseComponents"><RequesterCredentials><eBayAuthToken>${token}</eBayAuthToken></RequesterCredentials><ItemID>${itemId}</ItemID><DetailLevel>ReturnAll</DetailLevel></GetItemRequest>`,
+  });
+  const xml = await get.text();
+  const block = xml.match(/<Variations>([\s\S]*)<\/Variations>/)?.[1] ?? "";
+  const ebayVars = [...block.matchAll(/<Variation>([\s\S]*?)<\/Variation>/g)].map(([, v]) => {
+    const pairs = [...(v.match(/<VariationSpecifics>([\s\S]*?)<\/VariationSpecifics>/)?.[1] ?? "").matchAll(/<NameValueList>([\s\S]*?)<\/NameValueList>/g)]
+      .map(([, nv]) => ({ name: xmlDecode(nv.match(/<Name>(.*?)<\/Name>/)?.[1] ?? ""), value: xmlDecode(nv.match(/<Value>(.*?)<\/Value>/)?.[1] ?? "") }));
+    const sold = Number(v.match(/<QuantitySold>(\d+)<\/QuantitySold>/)?.[1] ?? 0);
+    return { key: pairs.map((p) => p.value.trim()).join(" / "), pairs, sold };
+  });
+  if (!ebayVars.length) throw new Error("That eBay listing has no options.");
+  const byKey = new Map(ebayVars.map((v) => [v.key, v]));
+
+  const parts: string[] = [];
+  const missing: string[] = [];
+  for (const r of rows) {
+    const ev = byKey.get(String(r.channel_variant_id ?? "").trim());
+    if (!ev) { missing.push(String(r.channel_variant_id)); continue; }
+    // eBay's Quantity includes what has already sold, so add that back on.
+    const qty = (stock.get(r.variant_id) ?? 0) + ev.sold;
+    const price = r.channel_price != null ? `<StartPrice>${Number(r.channel_price).toFixed(2)}</StartPrice>` : "";
+    parts.push(`<Variation><VariationSpecifics>${ev.pairs.map((p) => `<NameValueList><Name>${xmlEscape(p.name)}</Name><Value>${xmlEscape(p.value)}</Value></NameValueList>`).join("")}</VariationSpecifics><Quantity>${qty}</Quantity>${price}</Variation>`);
+  }
+  if (!parts.length) throw new Error("None of the options matched the eBay listing.");
+  const rev = await fetch(`${EBAY_API_BASE}/ws/api.dll`, {
+    method: "POST",
+    headers: { "X-EBAY-API-CALL-NAME": "ReviseFixedPriceItem", "X-EBAY-API-SITEID": "3", "X-EBAY-API-COMPATIBILITY-LEVEL": "1451", "Content-Type": "text/xml" },
+    body: `<?xml version="1.0" encoding="utf-8"?><ReviseFixedPriceItemRequest xmlns="urn:ebay:apis:eBLBaseComponents"><RequesterCredentials><eBayAuthToken>${token}</eBayAuthToken></RequesterCredentials><Item><ItemID>${itemId}</ItemID><Variations>${parts.join("")}</Variations></Item></ReviseFixedPriceItemRequest>`,
+  });
+  const out = await rev.text();
+  const ack = out.match(/<Ack>(.*?)<\/Ack>/)?.[1] ?? "";
+  const errors = [...out.matchAll(/<Errors>([\s\S]*?)<\/Errors>/g)].map(([, e]) => ({ sev: e.match(/<SeverityCode>(.*?)<\/SeverityCode>/)?.[1], msg: xmlDecode(e.match(/<LongMessage>(.*?)<\/LongMessage>/)?.[1] ?? "") }));
+  if (ack !== "Success" && ack !== "Warning") throw new Error(errors.filter((e) => e.sev !== "Warning").map((e) => e.msg).join(" ") || `eBay said ${ack}`);
+  return { updated: parts.length, missing, warnings: errors.filter((e) => e.sev === "Warning").map((e) => e.msg) };
 }
 
 // ── Squarespace update, supports sq_base_price, sq_sale_price, sq_on_sale ────

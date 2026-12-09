@@ -23,6 +23,14 @@ export interface BundleItem {
 
 export const isChoose = (b: BundleItem) => b.mode === "choose";
 
+// What the customer sees for a choice in the dropdown: its name, plus the extra price when
+// it costs more, e.g. "SPRO Cheburashka 3g (+£0.75)". eBay and the website don't show a
+// price per option, so the extra has to be in the text for the customer to know.
+export const choiceText = (c: { label: string; extra?: number }) => {
+  const x = Number(c.extra) || 0;
+  return x > 0 ? `${c.label.trim()} (+£${x.toFixed(2)})` : c.label.trim();
+};
+
 export interface ItemInfo {
   variantId: string;
   productId: string;
@@ -187,7 +195,7 @@ export function generateOptions(items: BundleItem[]): { names: string[]; options
   choose.forEach((c, n) => {
     const next: typeof combos = [];
     for (const combo of combos) for (const ch of c.choices) {
-      next.push({ specifics: { ...combo.specifics, [names[n]]: ch.label }, comps: [...combo.comps, { variantId: ch.variantId, qty: c.qty, label: ch.label, mode: "fixed" }], extra: combo.extra + (Number(ch.extra) || 0) });
+      next.push({ specifics: { ...combo.specifics, [names[n]]: choiceText(ch) }, comps: [...combo.comps, { variantId: ch.variantId, qty: c.qty, label: ch.label, mode: "fixed" }], extra: combo.extra + (Number(ch.extra) || 0) });
       if (next.length > 1000) break;
     }
     combos = next;

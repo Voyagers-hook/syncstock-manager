@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { guessOptionName, isChoose, productVariants, searchItems, totalsFor, type BundleChoice, type BundleItem, type ItemInfo } from "@/lib/bundles";
+import { choiceText, guessOptionName, isChoose, productVariants, searchItems, totalsFor, type BundleChoice, type BundleItem, type ItemInfo } from "@/lib/bundles";
 
 const gbp = (n: number) => "£" + (Math.round(n * 100) / 100).toFixed(2);
 
@@ -215,10 +215,10 @@ export function BundleItems({
         const on = choices.filter((c) => c.on).length;
         const setChoices = (next: BundleChoice[]) => upd(i, { choices: next });
         const editChoice = (k: number, patch: Partial<BundleChoice>) => setChoices(choices.map((x, m) => (m === k ? { ...x, ...patch } : x)));
-        const labels = choices.filter((c) => c.on).map((c) => c.label.trim().toLowerCase());
+        const labels = choices.filter((c) => c.on).map((c) => choiceText(c).toLowerCase());
         const dupes = labels.length !== new Set(labels).size;
         const blank = choices.some((c) => c.on && !c.label.trim());
-        const long = choices.some((c) => c.on && c.label.length > MAX_CHOICE);
+        const long = choices.some((c) => c.on && choiceText(c).length > MAX_CHOICE);
         return (
           <div key={(it.productId ?? "") + i} className="cl-vars" style={{ padding: 12 }}>
             <div style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 10 }}>
@@ -249,10 +249,13 @@ export function BundleItems({
                           value={c.label}
                           onChange={(e) => editChoice(k, { label: e.target.value })}
                           placeholder="e.g. Braided line"
-                          style={c.label.length > MAX_CHOICE ? { borderColor: "var(--out)" } : undefined}
+                          style={choiceText(c).length > MAX_CHOICE ? { borderColor: "var(--out)" } : undefined}
                         />
-                        {c.label.length > MAX_CHOICE && (
-                          <small style={{ color: "var(--out)", display: "block" }}>{c.label.length} characters. eBay allows {MAX_CHOICE}, so shorten it.</small>
+                        {(c.extra ?? 0) > 0 && (
+                          <small style={{ color: "var(--muted)", display: "block" }}>Customer sees: {choiceText(c)}</small>
+                        )}
+                        {choiceText(c).length > MAX_CHOICE && (
+                          <small style={{ color: "var(--out)", display: "block" }}>{choiceText(c).length} characters with the price. eBay allows {MAX_CHOICE}, so shorten it.</small>
                         )}
                       </div>
                       <span style={{ color: inf && inf.stock < it.qty ? "var(--out)" : "var(--muted)" }}>
@@ -276,7 +279,7 @@ export function BundleItems({
               }}
             />
             <small style={{ display: "block", color: "var(--muted)", marginTop: 6 }}>
-              The extra price is added to the bundle price for that choice, on eBay and the website.
+              The extra price is added to the bundle price for that choice, on eBay and the website, and shown in the dropdown, for example "(+£0.75)".
             </small>
           </div>
         );
