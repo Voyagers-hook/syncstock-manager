@@ -87,9 +87,15 @@ async function enrich(channel: string, orderId: string, cust: any) {
     await supabase.from("orders").update(patch).eq("platform", channel).eq("platform_order_id", orderId);
 }
 
+// Run stock pushes after the response, so a big bundle (whose parts feed hundreds of bundle
+// options) can never hold up saving the order or the rest of the sync.
+declare const EdgeRuntime: { waitUntil: (p: Promise<unknown>) => void } | undefined;
+async function inBackground(work: () => Promise<void>) {
+  if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) EdgeRuntime.waitUntil(work().catch(() => {}));
+  else await work();
+}
+
 async function applySale(channel: string, dedupKey: string, match: any, qty: number, meta: any): Promise<boolean> {
-  const { error: dupErr } = await supabase.from("processed_orders").insert({ channel, order_id: dedupKey });
-  if (dupErr) return false; // race guard
   let listing: any = null;
   if (channel === "ebay") {
     const { data: ls } = await supabase.from("channel_listings").select("*").eq("channel", "ebay").eq("channel_product_id", match.cpid);
@@ -100,13 +106,29 @@ async function applySale(channel: string, dedupKey: string, match: any, qty: num
   }
   const orderRow: any = { ...meta, quantity: qty, total_price: (meta.unit_price ?? 0) * qty, synced_at: new Date().toISOString(), status: "completed" };
   if (listing) {
+    const { data: v } = await supabase.from("variants").select("product_id").eq("id", listing.variant_id).maybeSingle();
+    orderRow.product_id = v?.product_id ?? null;
+  }
+
+  const { error: dupErr } = await supabase.from("processed_orders").insert({ channel, order_id: dedupKey });
+  if (dupErr) {
+    // Already taken out of stock. If its order record went missing (an earlier run was cut
+    // off before saving it), save the record now without touching stock again.
+    // Only for one handled more than 10 minutes ago, so two syncs running at once can't double it.
+    const { data: po } = await supabase.from("processed_orders").select("processed_at").eq("channel", channel).eq("order_id", dedupKey).maybeSingle();
+    if (!po?.processed_at || Date.now() - new Date(po.processed_at).getTime() < 10 * 60 * 1000) return false;
+    const { data: have } = await supabase.from("orders").select("id").eq("platform", channel).eq("platform_order_id", meta.platform_order_id).eq("sku", meta.sku ?? "").limit(1);
+    if (have?.length) return false;
+    const { error } = await supabase.from("orders").insert(orderRow);
+    return !error;
+  }
+
+  if (listing) {
     // A bundle has no stock of its own: selling one takes the items it is made of out of stock.
     // push-stock then works out the new stock of every bundle that uses those items (this one
     // included) and pushes it to both shops.
     const { data: comps } = await supabase.from("bundle_components").select("component_variant_id, quantity").eq("bundle_variant_id", listing.variant_id);
     if (comps?.length) {
-      const { data: bv } = await supabase.from("variants").select("product_id").eq("id", listing.variant_id).maybeSingle();
-      orderRow.product_id = bv?.product_id ?? null;
       // Take every item out first, then push, so bundles are worked out from the final figures.
       const pushes: { id: string; stock: number }[] = [];
       for (const c of comps) {
@@ -118,8 +140,9 @@ async function applySale(channel: string, dedupKey: string, match: any, qty: num
         await supabase.from("stock_log").insert({ variant_id: c.component_variant_id, product_id: cinv.product_id, old_stock: oldS, new_stock: newS, delta: newS - oldS, source: "order_sync", reason: "bundle_sale", note: `Part of a bundle sold: ${channel} order ${meta.order_number ?? meta.platform_order_id}` });
         pushes.push({ id: c.component_variant_id, stock: newS });
       }
-      for (const x of pushes) await pushStock(x.id, x.stock);
+      // Save the order before any pushing, so it is never lost.
       await supabase.from("orders").insert(orderRow);
+      await inBackground(async () => { for (const x of pushes) await pushStock(x.id, x.stock); });
       return true;
     }
     const { data: inv } = await supabase.from("inventory").select("id, total_stock, product_id").eq("variant_id", listing.variant_id).maybeSingle();
@@ -128,7 +151,9 @@ async function applySale(channel: string, dedupKey: string, match: any, qty: num
       await supabase.from("inventory").update({ total_stock: newS, updated_at: new Date().toISOString() }).eq("id", inv.id);
       await supabase.from("stock_log").insert({ variant_id: listing.variant_id, product_id: inv.product_id, old_stock: oldS, new_stock: newS, delta: newS - oldS, source: "order_sync", reason: "sale", note: `${channel} order ${meta.order_number ?? meta.platform_order_id}` });
       orderRow.product_id = inv.product_id;
-      await pushStock(listing.variant_id, newS);
+      await supabase.from("orders").insert(orderRow);
+      await inBackground(() => pushStock(listing.variant_id, newS));
+      return true;
     }
   }
   await supabase.from("orders").insert(orderRow);

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { matchesSearch } from "@/lib/search";
 import ConceptLayout from "@/components/ConceptLayout";
 import { useOrders, OrderRow, orderStatus } from "@/hooks/use-orders";
 import OrderModal from "@/components/modals/OrderModal";
@@ -35,12 +36,7 @@ const OrdersPage = () => {
       if (filter === "undispatched" && st !== "Undispatched") return false;
       if (filter === "returns" && st !== "Returned") return false;
       if (!q) return true;
-      return (
-        (o.item_name ?? "").toLowerCase().includes(q) ||
-        (o.order_number ?? "").toLowerCase().includes(q) ||
-        (o.platform_order_id ?? "").toLowerCase().includes(q) ||
-        (o.customer_name ?? "").toLowerCase().includes(q)
-      );
+      return matchesSearch(q, o.item_name, o.order_number, o.platform_order_id, o.customer_name);
     });
   }, [orders, search, filter]);
 

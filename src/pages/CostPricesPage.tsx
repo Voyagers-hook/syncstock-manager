@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { matchesSearch } from "@/lib/search";
 import ConceptLayout from "@/components/ConceptLayout";
 import { useProducts, useUpdateVariantCost } from "@/hooks/use-products";
 import { brandOf } from "@/lib/brand";
@@ -31,7 +32,7 @@ const CostPricesPage = () => {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return q ? rows.filter((r) => r.name.toLowerCase().includes(q)) : rows;
+    return q ? rows.filter((r) => matchesSearch(q, r.name)) : rows;
   }, [rows, search]);
 
   const save = (r: Row) => {

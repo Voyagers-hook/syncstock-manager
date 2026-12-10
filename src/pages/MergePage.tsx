@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react";
+import { matchesSearch } from "@/lib/search";
 import DashboardSidebar from "@/components/DashboardSidebar";
 import {
   useUnmergedProducts,
@@ -104,12 +105,7 @@ function ConsolidateTab() {
 
   const filtered = useMemo(() => {
     if (!search.trim()) return [];
-    const q = search.toLowerCase();
-    return allProducts.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        (p.sku?.toLowerCase().includes(q) ?? false)
-    );
+    return allProducts.filter((p) => matchesSearch(search, p.name, p.sku));
   }, [allProducts, search]);
 
   const selectedList = Array.from(selected.values());
@@ -346,11 +342,7 @@ function ProductMergeTab() {
   const [selectedSqsp, setSelectedSqsp] = useState<UnmergedProduct | null>(null);
 
   const filtered = search.trim()
-    ? unmerged.filter(
-        (p) =>
-          p.name.toLowerCase().includes(search.toLowerCase()) ||
-          (p.sku?.toLowerCase().includes(search.toLowerCase()) ?? false)
-      )
+    ? unmerged.filter((p) => matchesSearch(search, p.name, p.sku))
     : [];
 
   const ebayItems = filtered.filter((p) => p.channel === "ebay");
@@ -532,9 +524,7 @@ function VariantMergeTab() {
   const [selectedSqsp, setSelectedSqsp] = useState<UnmergedVariant | null>(null);
 
   const filtered = search.trim()
-    ? variants.filter((v) =>
-        v.product_name.toLowerCase().includes(search.toLowerCase())
-      )
+    ? variants.filter((v) => matchesSearch(search, v.product_name))
     : [];
 
   const ebayVariants = filtered.filter((v) => v.channel === "ebay");

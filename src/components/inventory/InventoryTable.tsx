@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { matchesSearch } from "@/lib/search";
 import type { ProductWithDetails } from "@/lib/types";
 import { brandOf } from "@/lib/brand";
 import type { BestComp } from "@/hooks/use-competitor-all";
@@ -100,7 +101,7 @@ export default function InventoryTable({
 
   const byBrand = new Map<string, ProductWithDetails[]>();
   for (const p of products) {
-    if (q && !p.name.toLowerCase().includes(q)) continue;
+    if (q && !matchesSearch(q, p.name, p.sku, ...p.variants.flatMap((v) => [v.option1, v.option2, v.internal_sku]))) continue;
     const b = brandOf(p.name);
     const bucket = byBrand.get(b) ?? [];
     bucket.push(p);

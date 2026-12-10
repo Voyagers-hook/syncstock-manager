@@ -71,11 +71,12 @@ function ChoiceAdder({ onPick }: { onPick: (r: ItemInfo) => void }) {
     return () => { live = false; clearTimeout(t); };
   }, [q]);
   return (
-    <div className="fld" style={{ position: "relative", margin: "10px 0 0" }}>
-      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Add another item to this dropdown (search name or SKU)" />
-      {(results.length > 0 || (busy && q.trim().length >= 2)) && (
-        <div style={{ position: "absolute", zIndex: 25, left: 0, right: 0, top: "100%", maxHeight: 300, overflowY: "auto", background: "#fff", border: "1px solid var(--line)", borderRadius: 10, boxShadow: "0 8px 24px rgba(0,0,0,.08)" }}>
+    <div className="fld" style={{ margin: "10px 0 0" }}>
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Add another item to this dropdown (any words from the name, or the SKU)" />
+      {q.trim().length >= 2 && (
+        <div style={{ marginTop: 6, maxHeight: "min(50vh, 460px)", overflowY: "auto", background: "#fff", border: "1px solid var(--line)", borderRadius: 10, boxShadow: "0 4px 14px rgba(0,0,0,.06)" }}>
           {busy && !results.length && <div className="note" style={{ margin: 10 }}>Searching…</div>}
+          {!busy && !results.length && <div className="note" style={{ margin: 10 }}>Nothing found for "{q.trim()}".</div>}
           {results.map((r) => (
             <button
               key={r.variantId}
@@ -291,16 +292,23 @@ export function BundleItems({
         </button>
       )}
 
-      <div className="fld" style={{ position: "relative", marginBottom: 8 }}>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your stock to add an item (name or SKU)" />
-        {(results.length > 0 || (busy && q.trim().length >= 2)) && (
+      <div className="fld" style={{ marginBottom: 8 }}>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your stock to add an item (any words from the name, or the SKU)" />
+        {q.trim().length >= 2 && (
           <div
             style={{
-              position: "absolute", zIndex: 20, left: 0, right: 0, top: "100%", maxHeight: 340, overflowY: "auto",
-              background: "#fff", border: "1px solid var(--line)", borderRadius: 10, boxShadow: "0 8px 24px rgba(0,0,0,.08)",
+              marginTop: 6, maxHeight: "min(60vh, 560px)", overflowY: "auto",
+              background: "#fff", border: "1px solid var(--line)", borderRadius: 10, boxShadow: "0 4px 14px rgba(0,0,0,.06)",
             }}
           >
             {busy && !results.length && <div className="note" style={{ margin: 10 }}>Searching…</div>}
+            {!busy && !results.length && <div className="note" style={{ margin: 10 }}>Nothing found for "{q.trim()}". Try fewer or different words.</div>}
+            {results.length > 0 && (
+              <div style={{ position: "sticky", top: 0, zIndex: 1, display: "flex", justifyContent: "space-between", padding: "6px 12px", background: "#fff", borderBottom: "1px solid #f1f3f7", fontSize: 12, color: "var(--muted)" }}>
+                <span>{results.length} found{results.length >= 80 ? " (showing the best 80, add a word to narrow it down)" : ""}</span>
+                <button type="button" onClick={() => setQ("")} style={{ border: 0, background: "none", cursor: "pointer", color: "var(--muted)", font: "inherit" }}>Close</button>
+              </div>
+            )}
             {groups.map((g) => (
               <div key={g.productId} style={{ borderTop: "1px solid #f1f3f7" }}>
                 {allowChoose && g.rows.length > 1 && (

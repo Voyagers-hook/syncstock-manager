@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { matchesSearch } from "@/lib/search";
 import ConceptLayout from "@/components/ConceptLayout";
 import { useOrders } from "@/hooks/use-orders";
 import { useProducts } from "@/hooks/use-products";
@@ -175,7 +176,7 @@ const TrendsPage = () => {
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return itemList.slice(0, 8);
-    return itemList.filter((p) => p.name.toLowerCase().includes(q)).slice(0, 12);
+    return itemList.filter((p) => matchesSearch(q, p.name)).slice(0, 12);
   }, [itemList, query]);
 
   // Per-variant stock, cost and readable name (for restock + dead-stock).

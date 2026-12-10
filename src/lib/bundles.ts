@@ -1,3 +1,4 @@
+import { matchesSearch, searchScore } from "@/lib/search";
 import { supabase } from "@/integrations/supabase/client";
 
 // Bundles hold no stock of their own: their stock is worked out from the items they are
@@ -137,25 +138,48 @@ export function totalsFor(items: BundleItem[], info: Map<string, ItemInfo> | und
 }
 
 // Search normal (non-bundle) items by name or SKU, one row per option.
+// Every normal (non-bundle) option with its listing name, loaded once and kept for five
+// minutes, so searching is instant and can ignore punctuation (see lib/search).
+type SearchRow = { variantId: string; productId: string; name: string; option: string | null; sku: string | null };
+let searchCache: { at: number; rows: SearchRow[] } | null = null;
+async function loadSearchRows(): Promise<SearchRow[]> {
+  if (searchCache && Date.now() - searchCache.at < 5 * 60 * 1000) return searchCache.rows;
+  const products: { id: string; name: string }[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data } = await db.from("products").select("id, name").eq("is_bundle", false).eq("active", true).range(from, from + 999);
+    products.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+  const names = new Map(products.map((p) => [p.id, p.name]));
+  const rows: SearchRow[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data } = await db.from("variants").select("id, product_id, option1, internal_sku").range(from, from + 999);
+    for (const v of data ?? []) {
+      const name = names.get(v.product_id);
+      if (name) rows.push({ variantId: v.id, productId: v.product_id, name, option: v.option1, sku: v.internal_sku });
+    }
+    if (!data || data.length < 1000) break;
+  }
+  searchCache = { at: Date.now(), rows };
+  return rows;
+}
+
 export async function searchItems(q: string): Promise<ItemInfo[]> {
   const term = q.trim();
   if (term.length < 2) return [];
-  const like = `%${term.replace(/[%_]/g, "")}%`;
-  const [{ data: byName }, { data: bySku }] = await Promise.all([
-    db.from("products").select("id").ilike("name", like).eq("is_bundle", false).eq("active", true).limit(40),
-    db.from("variants").select("id, product_id").ilike("internal_sku", like).limit(20),
-  ]);
-  const productIds = new Set<string>((byName ?? []).map((p: { id: string }) => p.id));
-  const extraVariants = new Set<string>((bySku ?? []).map((v: { id: string }) => v.id));
-  const { data: vs } = productIds.size
-    ? await db.from("variants").select("id").in("product_id", [...productIds]).limit(200)
-    : { data: [] };
-  const ids = [...new Set([...(vs ?? []).map((v: { id: string }) => v.id), ...extraVariants])];
-  const info = await fetchItemInfo(ids);
-  // Leave out anything that is itself a bundle (found by SKU).
-  const { data: bundleRows } = ids.length ? await db.from("bundle_components").select("bundle_variant_id").in("bundle_variant_id", ids) : { data: [] };
+  const rows = await loadSearchRows();
+  const hits = rows
+    .filter((r) => matchesSearch(term, r.name, r.option, r.sku))
+    .map((r) => ({ r, score: searchScore(term, `${r.name} ${r.option ?? ""}`) }))
+    .sort((a, b) => b.score - a.score || a.r.name.localeCompare(b.r.name) || (a.r.option ?? "").localeCompare(b.r.option ?? "", undefined, { numeric: true }))
+    .slice(0, 80)
+    .map((x) => x.r.variantId);
+  if (!hits.length) return [];
+  const info = await fetchItemInfo(hits);
+  // Leave out anything that is itself a bundle (some bundles aren't flagged as one).
+  const { data: bundleRows } = await db.from("bundle_components").select("bundle_variant_id").in("bundle_variant_id", hits);
   const bundles = new Set((bundleRows ?? []).map((r: { bundle_variant_id: string }) => r.bundle_variant_id));
-  return [...info.values()].filter((i) => !bundles.has(i.variantId)).sort((a, b) => a.label.localeCompare(b.label)).slice(0, 60);
+  return hits.map((id) => info.get(id)).filter((i): i is ItemInfo => !!i && !bundles.has(i.variantId));
 }
 
 // Every option of one listing, for "customer chooses".

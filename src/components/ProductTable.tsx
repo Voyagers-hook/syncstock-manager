@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react";
+import { matchesSearch } from "@/lib/search";
 import { ChevronDown, ChevronRight, Loader2, Search, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -15,10 +16,7 @@ const ProductTable = () => {
 
   const products = useMemo(() => {
     if (!search) return allProducts;
-    const q = search.toLowerCase();
-    return allProducts.filter(
-      (p) => p.name.toLowerCase().includes(q) || (p.sku && p.sku.toLowerCase().includes(q))
-    );
+    return allProducts.filter((p) => matchesSearch(search, p.name, p.sku, ...(p.variants ?? []).flatMap((v) => [v.option1, v.internal_sku])));
   }, [allProducts, search]);
 
   const updateProduct = useUpdateProduct();
