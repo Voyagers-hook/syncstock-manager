@@ -51,10 +51,11 @@ function ExtraInput({ value, onChange }: { value: number; onChange: (n: number) 
 }
 
 // Search box for adding another item to a "customer chooses" dropdown.
-function ChoiceAdder({ onPick }: { onPick: (r: ItemInfo) => void }) {
+function ChoiceAdder({ onPick, have }: { onPick: (rows: ItemInfo[]) => void; have: Set<string> }) {
   const [q, setQ] = useState("");
   const [results, setResults] = useState<ItemInfo[]>([]);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState("");
   useEffect(() => {
     const term = q.trim();
     if (term.length < 2) { setResults([]); return; }
@@ -70,24 +71,65 @@ function ChoiceAdder({ onPick }: { onPick: (r: ItemInfo) => void }) {
     }, 300);
     return () => { live = false; clearTimeout(t); };
   }, [q]);
+  const groups: { productId: string; productName: string; rows: ItemInfo[] }[] = [];
+  for (const r of results) {
+    let g = groups.find((x) => x.productId === r.productId);
+    if (!g) { g = { productId: r.productId, productName: r.productName, rows: [] }; groups.push(g); }
+    g.rows.push(r);
+  }
+  // Adds every option of a listing, not only the ones the search matched.
+  const addAll = async (productId: string) => {
+    setLoading(productId);
+    try {
+      const vars = await productVariants(productId);
+      onPick(vars);
+    } catch (e) {
+      toast.error((e as Error).message || "Couldn't load that listing's options.");
+    } finally {
+      setLoading("");
+    }
+  };
+  const rowStyle = { display: "flex", width: "100%", justifyContent: "space-between", gap: 12, padding: "8px 12px 8px 20px", border: 0, background: "none", textAlign: "left" as const, cursor: "pointer", font: "inherit", fontSize: 13 };
   return (
     <div className="fld" style={{ margin: "10px 0 0" }}>
-      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Add another item to this dropdown (any words from the name, or the SKU)" />
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Add items to this dropdown (any words from the name, or the SKU)" />
       {q.trim().length >= 2 && (
-        <div style={{ marginTop: 6, maxHeight: "min(50vh, 460px)", overflowY: "auto", background: "#fff", border: "1px solid var(--line)", borderRadius: 10, boxShadow: "0 4px 14px rgba(0,0,0,.06)" }}>
+        <div style={{ marginTop: 6, maxHeight: "min(60vh, 560px)", overflowY: "auto", background: "#fff", border: "1px solid var(--line)", borderRadius: 10, boxShadow: "0 4px 14px rgba(0,0,0,.06)" }}>
           {busy && !results.length && <div className="note" style={{ margin: 10 }}>Searching…</div>}
           {!busy && !results.length && <div className="note" style={{ margin: 10 }}>Nothing found for "{q.trim()}".</div>}
-          {results.map((r) => (
-            <button
-              key={r.variantId}
-              type="button"
-              onClick={() => { onPick(r); setQ(""); setResults([]); }}
-              style={{ display: "flex", width: "100%", justifyContent: "space-between", gap: 12, padding: "8px 12px", border: 0, borderTop: "1px solid #f1f3f7", background: "none", textAlign: "left", cursor: "pointer", font: "inherit", fontSize: 13 }}
-            >
-              <span>{r.label}</span>
-              <span style={{ whiteSpace: "nowrap", color: r.stock > 0 ? "var(--muted)" : "var(--out)" }}>{r.stock} in stock{r.price ? ` · ${gbp(r.price)}` : ""}</span>
-            </button>
-          ))}
+          {results.length > 0 && (
+            <div style={{ position: "sticky", top: 0, zIndex: 1, display: "flex", justifyContent: "space-between", padding: "6px 12px", background: "#fff", borderBottom: "1px solid #f1f3f7", fontSize: 12, color: "var(--muted)" }}>
+              <span>{results.length} found. Click items to add them, the list stays open.</span>
+              <button type="button" onClick={() => setQ("")} style={{ border: 0, background: "none", cursor: "pointer", color: "var(--muted)", font: "inherit" }}>Done</button>
+            </div>
+          )}
+          {groups.map((g) => {
+            const left = g.rows.filter((r) => !have.has(r.variantId)).length;
+            return (
+              <div key={g.productId} style={{ borderTop: "1px solid #f1f3f7" }}>
+                <button
+                  type="button"
+                  disabled={loading === g.productId}
+                  onClick={() => addAll(g.productId)}
+                  style={{ display: "flex", width: "100%", justifyContent: "space-between", gap: 12, padding: "8px 12px", border: 0, background: "#f7f9fc", textAlign: "left", cursor: "pointer", font: "inherit", fontSize: 13, fontWeight: 650 }}
+                >
+                  <span>{g.productName}</span>
+                  <span style={{ whiteSpace: "nowrap", color: "var(--accent, #0097b2)" }}>
+                    {loading === g.productId ? "Adding…" : left === 0 && g.rows.length ? "All added" : "+ Add the whole range"}
+                  </span>
+                </button>
+                {g.rows.map((r) => {
+                  const added = have.has(r.variantId);
+                  return (
+                    <button key={r.variantId} type="button" disabled={added} onClick={() => onPick([r])} style={{ ...rowStyle, cursor: added ? "default" : "pointer", opacity: added ? 0.5 : 1 }}>
+                      <span>{added ? "✓ " : ""}{r.option || r.label}</span>
+                      <span style={{ whiteSpace: "nowrap", color: r.stock > 0 ? "var(--muted)" : "var(--out)" }}>{added ? "added" : `${r.stock} in stock${r.price ? ` · ${gbp(r.price)}` : ""}`}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
@@ -271,12 +313,22 @@ export function BundleItems({
             )}
             {(dupes || blank || long) && <div className="lt-note warn" style={{ marginTop: 8 }}>{blank ? "Give every choice a name the customer will see." : long ? `A choice name is over ${MAX_CHOICE} characters. Shorten it in the "Customer sees" box.` : "Two choices have the same name. Rename one so the customer can tell them apart."}</div>}
             <ChoiceAdder
-              onPick={(r) => {
-                if (choices.some((c) => c.variantId === r.variantId)) { toast.message("That item is already in this dropdown."); return; }
-                const base = shortName(r.option || r.productName || r.label);
-                const label = choices.some((c) => c.label.trim().toLowerCase() === base.toLowerCase()) ? shortName(r.label, MAX_CHOICE) : base;
+              have={new Set(choices.map((c) => c.variantId))}
+              onPick={(rows) => {
+                const next = [...choices];
+                let added = 0;
+                for (const r of rows) {
+                  if (next.some((c) => c.variantId === r.variantId)) continue;
+                  let label = shortName(r.option || r.productName || r.label);
+                  if (next.some((c) => c.label.trim().toLowerCase() === label.toLowerCase())) label = shortName(r.label, MAX_CHOICE);
+                  next.push({ variantId: r.variantId, label, on: true, extra: 0 });
+                  added++;
+                }
+                if (!added) { toast.message(rows.length > 1 ? "Everything in that range is already in this dropdown." : "That item is already in this dropdown."); return; }
+                if (rows.length > 1) toast.success(`Added ${added} item${added === 1 ? "" : "s"} to the dropdown.`);
                 // A dropdown made from several listings no longer belongs to one listing.
-                upd(i, { choices: [...choices, { variantId: r.variantId, label, on: true, extra: 0 }], ...(it.productId && r.productId !== it.productId ? { productId: undefined } : {}) });
+                const mixed = rows.some((r) => it.productId && r.productId !== it.productId);
+                upd(i, { choices: next, ...(mixed ? { productId: undefined } : {}) });
               }}
             />
             <small style={{ display: "block", color: "var(--muted)", marginTop: 6 }}>
