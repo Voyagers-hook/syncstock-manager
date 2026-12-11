@@ -75,6 +75,8 @@ export interface ProductWithDetails {
   cost_price: number | null;
   status: string;
   total_stock: number;
+  // Bundles are made from other items and hold no stock of their own.
+  is_bundle?: boolean;
   ebay_price: number | null;
   squarespace_price: number | null;
   squarespace_base_price?: number | null;

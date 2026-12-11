@@ -33,6 +33,8 @@ const InventoryPage = () => {
   const value = useMemo(() => {
     let cost = 0, ebay = 0, sq = 0, units = 0;
     for (const p of products) {
+      // A bundle is made from items already counted here, so counting it would count them twice.
+      if (p.is_bundle) continue;
       const variants = p.variants.length ? p.variants : null;
       if (variants) {
         for (const v of variants) {

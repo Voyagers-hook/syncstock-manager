@@ -183,6 +183,7 @@ const TrendsPage = () => {
   const variantMeta = useMemo(() => {
     const m = new Map<string, { name: string; stock: number; cost: number }>();
     for (const p of products) {
+      if (p.is_bundle) continue; // bundles hold no stock of their own
       for (const v of p.variants) {
         const opt = [v.option1, v.option2].filter(Boolean).join(" / ");
         const inv = p.inventory.find((i) => i.variant_id === v.id);

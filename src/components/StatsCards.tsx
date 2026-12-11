@@ -15,9 +15,12 @@ const StatsCards = () => {
   };
 
   // Inventory value = each item's stock × that item's own cost.
+  // Bundles are skipped (their parts are already counted), and so is the 999 placeholder
+  // stock used on pre-order items.
   const totalValue = products.reduce((acc, p) => {
+    if (p.is_bundle) return acc;
     const productValue = p.inventory.reduce(
-      (sum, inv) => sum + (inv.total_stock ?? 0) * variantCost(p, inv.variant_id),
+      (sum, inv) => sum + ((inv.total_stock ?? 0) > 0 && (inv.total_stock ?? 0) < 999 ? (inv.total_stock ?? 0) : 0) * variantCost(p, inv.variant_id),
       0
     );
     return acc + productValue;

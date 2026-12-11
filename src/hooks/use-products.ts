@@ -124,6 +124,7 @@ export function useProducts() {
             cost_price: product.cost_price,
             status: product.status,
             total_stock: totalStock,
+            is_bundle: !!(product as any).is_bundle,
             ebay_price: ebayListing?.channel_price ?? null,
             squarespace_price: sqspPrice,
             squarespace_sale_price: squarespaceListing?.sq_sale_price ?? null,
